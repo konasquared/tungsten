@@ -1,0 +1,875 @@
+{
+  "entities": [
+    {
+      "id": 1,
+      "light": {
+        "castShadows": true,
+        "color": [
+          1.0,
+          0.9599999785423279,
+          0.8999999761581421
+        ],
+        "falloffRadius": 12.0,
+        "innerConeRad": 0.4000000059604645,
+        "intensity": 100000.0,
+        "outerConeRad": 0.699999988079071,
+        "type": "Directional"
+      },
+      "name": "Sun",
+      "parentId": 0,
+      "transform": {
+        "interpolate": false,
+        "position": [
+          0.0,
+          12.0,
+          0.0
+        ],
+        "rotation": [
+          0.8923989534378052,
+          -0.3696439862251282,
+          -0.23911798000335693,
+          -0.09904599189758301
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      }
+    },
+    {
+      "id": 2,
+      "light": {
+        "castShadows": false,
+        "color": [
+          0.3499999940395355,
+          0.75,
+          1.0
+        ],
+        "falloffRadius": 16.0,
+        "innerConeRad": 0.4000000059604645,
+        "intensity": 5000000.0,
+        "outerConeRad": 0.699999988079071,
+        "type": "Point"
+      },
+      "name": "AccentLight",
+      "parentId": 0,
+      "transform": {
+        "interpolate": false,
+        "position": [
+          -4.5,
+          4.0,
+          3.0
+        ],
+        "rotation": [
+          1.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      }
+    },
+    {
+      "collider": {
+        "halfExtents": [
+          24.0,
+          0.5,
+          24.0
+        ],
+        "halfHeight": 0.5,
+        "isTrigger": false,
+        "offset": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "radius": 0.5,
+        "shape": "Box"
+      },
+      "id": 3,
+      "mesh": {
+        "baseColor": [
+          0.23999999463558197,
+          0.27000001072883606,
+          0.3100000023841858,
+          1.0
+        ],
+        "castShadows": false,
+        "emissive": [
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "materialKey": "StandardPBR",
+        "materialPath": "materials/standard_pbr.mat",
+        "meshKey": "UnitBox",
+        "metallic": 0.05000000074505806,
+        "primitive": {
+          "depth": 10.0,
+          "halfExtents": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "halfHeight": 0.5,
+          "radius": 0.5,
+          "rings": 16,
+          "sectors": 24,
+          "type": "Box",
+          "uvTiling": 1.0,
+          "width": 10.0
+        },
+        "receiveShadows": true,
+        "reflectance": 0.44999998807907104,
+        "roughness": 0.8500000238418579,
+        "visible": true
+      },
+      "name": "Floor",
+      "parentId": 0,
+      "rigidBody": {
+        "angularDamping": 0.05000000074505806,
+        "angularVelocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "friction": 0.75,
+        "gravityFactor": 1.0,
+        "linearDamping": 0.05000000074505806,
+        "linearVelocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "lockRotationX": false,
+        "lockRotationY": false,
+        "lockRotationZ": false,
+        "mass": 1.0,
+        "restitution": 0.10000000149011612,
+        "type": "Static"
+      },
+      "transform": {
+        "interpolate": false,
+        "position": [
+          0.0,
+          -0.5,
+          0.4228576421737671
+        ],
+        "rotation": [
+          1.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          24.0,
+          0.5,
+          24.0
+        ]
+      }
+    },
+    {
+      "collider": {
+        "halfExtents": [
+          3.0,
+          0.25,
+          5.0
+        ],
+        "halfHeight": 0.5,
+        "isTrigger": false,
+        "offset": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "radius": 0.5,
+        "shape": "Box"
+      },
+      "id": 4,
+      "mesh": {
+        "baseColor": [
+          0.3499999940395355,
+          0.41999998688697815,
+          0.5199999809265137,
+          1.0
+        ],
+        "castShadows": true,
+        "emissive": [
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "materialKey": "StandardPBR",
+        "materialPath": "materials/standard_pbr.mat",
+        "meshKey": "UnitBox",
+        "metallic": 0.10000000149011612,
+        "primitive": {
+          "depth": 10.0,
+          "halfExtents": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "halfHeight": 0.5,
+          "radius": 0.5,
+          "rings": 16,
+          "sectors": 24,
+          "type": "Box",
+          "uvTiling": 1.0,
+          "width": 10.0
+        },
+        "receiveShadows": true,
+        "reflectance": 0.5,
+        "roughness": 0.6499999761581421,
+        "visible": true
+      },
+      "name": "Ramp",
+      "parentId": 0,
+      "rigidBody": {
+        "angularDamping": 0.05000000074505806,
+        "angularVelocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "friction": 0.6000000238418579,
+        "gravityFactor": 1.0,
+        "linearDamping": 0.05000000074505806,
+        "linearVelocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "lockRotationX": false,
+        "lockRotationY": false,
+        "lockRotationZ": false,
+        "mass": 1.0,
+        "restitution": 0.10000000149011612,
+        "type": "Static"
+      },
+      "transform": {
+        "interpolate": false,
+        "position": [
+          -6.0,
+          1.0,
+          -4.0
+        ],
+        "rotation": [
+          0.9822873473167419,
+          -0.1873810589313507,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          3.0,
+          0.25,
+          5.0
+        ]
+      }
+    },
+    {
+      "id": 5,
+      "name": "MonumentRoot",
+      "parentId": 0,
+      "transform": {
+        "interpolate": false,
+        "position": [
+          5.5,
+          0.0,
+          -4.5
+        ],
+        "rotation": [
+          1.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      }
+    },
+    {
+      "audioSource": {
+        "clipPath": "audio/ambient_beacon.wav",
+        "loop": true,
+        "maxDistance": 28.0,
+        "minDistance": 2.0,
+        "pitch": 1.0,
+        "playOnAwake": false,
+        "rolloff": 1.0,
+        "spatial": true,
+        "volume": 0.550000011920929
+      },
+      "collider": {
+        "halfExtents": [
+          0.800000011920929,
+          1.5,
+          0.800000011920929
+        ],
+        "halfHeight": 1.5,
+        "isTrigger": false,
+        "offset": [
+          0.0,
+          1.5,
+          0.0
+        ],
+        "radius": 0.800000011920929,
+        "shape": "Cylinder"
+      },
+      "gltf": {
+        "castShadows": true,
+        "path": "models/beacon_monument.glb",
+        "receiveShadows": true,
+        "visible": true
+      },
+      "id": 6,
+      "name": "BeaconMonument",
+      "parentId": 5,
+      "rigidBody": {
+        "angularDamping": 0.05000000074505806,
+        "angularVelocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "friction": 0.5,
+        "gravityFactor": 1.0,
+        "linearDamping": 0.05000000074505806,
+        "linearVelocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "lockRotationX": false,
+        "lockRotationY": false,
+        "lockRotationZ": false,
+        "mass": 1.0,
+        "restitution": 0.20000000298023224,
+        "type": "Static"
+      },
+      "transform": {
+        "interpolate": false,
+        "position": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "rotation": [
+          1.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      }
+    },
+    {
+      "id": 7,
+      "light": {
+        "castShadows": false,
+        "color": [
+          0.25,
+          0.949999988079071,
+          0.75
+        ],
+        "falloffRadius": 14.25,
+        "innerConeRad": 0.4000000059604645,
+        "intensity": 4000000.0,
+        "outerConeRad": 0.699999988079071,
+        "type": "Point"
+      },
+      "name": "MonumentBeaconLight",
+      "parentId": 5,
+      "transform": {
+        "interpolate": false,
+        "position": [
+          0.0,
+          3.200000047683716,
+          -0.030094623565673828
+        ],
+        "rotation": [
+          1.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      }
+    },
+    {
+      "id": 8,
+      "name": "CrateStackRoot",
+      "parentId": 0,
+      "transform": {
+        "interpolate": false,
+        "position": [
+          0.0,
+          0.0,
+          -2.5
+        ],
+        "rotation": [
+          1.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      }
+    },
+    {
+      "collider": {
+        "halfExtents": [
+          0.5,
+          0.5,
+          0.5
+        ],
+        "halfHeight": 0.5,
+        "isTrigger": false,
+        "offset": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "radius": 0.5,
+        "shape": "Box"
+      },
+      "gltf": {
+        "castShadows": true,
+        "path": "models/wooden_crate.glb",
+        "receiveShadows": true,
+        "visible": true
+      },
+      "id": 9,
+      "name": "Crate_1",
+      "parentId": 8,
+      "rigidBody": {
+        "angularDamping": 0.10000000149011612,
+        "angularVelocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "friction": 0.6499999761581421,
+        "gravityFactor": 1.0,
+        "linearDamping": 0.07999999821186066,
+        "linearVelocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "lockRotationX": false,
+        "lockRotationY": false,
+        "lockRotationZ": false,
+        "mass": 12.0,
+        "restitution": 0.15000000596046448,
+        "type": "Dynamic"
+      },
+      "transform": {
+        "interpolate": true,
+        "position": [
+          -0.6499999761581421,
+          0.550000011920929,
+          2.476864814758301
+        ],
+        "rotation": [
+          1.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      }
+    },
+    {
+      "collider": {
+        "halfExtents": [
+          0.5,
+          0.5,
+          0.5
+        ],
+        "halfHeight": 0.5,
+        "isTrigger": false,
+        "offset": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "radius": 0.5,
+        "shape": "Box"
+      },
+      "gltf": {
+        "castShadows": true,
+        "path": "models/wooden_crate.glb",
+        "receiveShadows": true,
+        "visible": true
+      },
+      "id": 10,
+      "name": "Crate_2",
+      "parentId": 8,
+      "rigidBody": {
+        "angularDamping": 0.10000000149011612,
+        "angularVelocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "friction": 0.6499999761581421,
+        "gravityFactor": 1.0,
+        "linearDamping": 0.07999999821186066,
+        "linearVelocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "lockRotationX": false,
+        "lockRotationY": false,
+        "lockRotationZ": false,
+        "mass": 12.0,
+        "restitution": 0.15000000596046448,
+        "type": "Dynamic"
+      },
+      "transform": {
+        "interpolate": true,
+        "position": [
+          0.6499999761581421,
+          0.550000011920929,
+          2.502835273742676
+        ],
+        "rotation": [
+          1.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      }
+    },
+    {
+      "collider": {
+        "halfExtents": [
+          0.5,
+          0.5,
+          0.5
+        ],
+        "halfHeight": 0.5,
+        "isTrigger": false,
+        "offset": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "radius": 0.5,
+        "shape": "Box"
+      },
+      "gltf": {
+        "castShadows": true,
+        "path": "models/wooden_crate.glb",
+        "receiveShadows": true,
+        "visible": true
+      },
+      "id": 11,
+      "name": "Crate_Top",
+      "parentId": 8,
+      "rigidBody": {
+        "angularDamping": 0.10000000149011612,
+        "angularVelocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "friction": 0.6499999761581421,
+        "gravityFactor": 1.0,
+        "linearDamping": 0.07999999821186066,
+        "linearVelocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "lockRotationX": false,
+        "lockRotationY": false,
+        "lockRotationZ": false,
+        "mass": 12.0,
+        "restitution": 0.15000000596046448,
+        "type": "Dynamic"
+      },
+      "transform": {
+        "interpolate": true,
+        "position": [
+          -0.01239323616027832,
+          1.649999976158142,
+          2.494015693664551
+        ],
+        "rotation": [
+          0.9807853698730469,
+          0.0,
+          0.19509007036685944,
+          0.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      }
+    },
+    {
+      "collider": {
+        "halfExtents": [
+          0.6000000238418579,
+          0.6000000238418579,
+          0.6000000238418579
+        ],
+        "halfHeight": 0.6000000238418579,
+        "isTrigger": false,
+        "offset": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "radius": 0.6000000238418579,
+        "shape": "Sphere"
+      },
+      "id": 12,
+      "mesh": {
+        "baseColor": [
+          0.949999988079071,
+          0.7200000286102295,
+          0.2800000011920929,
+          1.0
+        ],
+        "castShadows": true,
+        "emissive": [
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "materialKey": "StandardPBR",
+        "materialPath": "materials/standard_pbr.mat",
+        "meshKey": "UnitSphere",
+        "metallic": 1.0,
+        "primitive": {
+          "depth": 10.0,
+          "halfExtents": [
+            0.5,
+            0.5,
+            0.5
+          ],
+          "halfHeight": 0.5,
+          "radius": 1.0,
+          "rings": 20,
+          "sectors": 32,
+          "type": "Sphere",
+          "uvTiling": 1.0,
+          "width": 10.0
+        },
+        "receiveShadows": true,
+        "reflectance": 0.8500000238418579,
+        "roughness": 0.18000000715255737,
+        "visible": true
+      },
+      "name": "MetallicSphere",
+      "parentId": 0,
+      "rigidBody": {
+        "angularDamping": 0.05000000074505806,
+        "angularVelocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "friction": 0.4000000059604645,
+        "gravityFactor": 1.0,
+        "linearDamping": 0.05000000074505806,
+        "linearVelocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "lockRotationX": false,
+        "lockRotationY": false,
+        "lockRotationZ": false,
+        "mass": 8.0,
+        "restitution": 0.550000011920929,
+        "type": "Dynamic"
+      },
+      "transform": {
+        "interpolate": true,
+        "position": [
+          -2.200000047683716,
+          2.5,
+          1.0
+        ],
+        "rotation": [
+          1.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          0.6000000238418579,
+          0.6000000238418579,
+          0.6000000238418579
+        ]
+      }
+    },
+    {
+      "characterController": {
+        "height": 1.7999999523162842,
+        "jumpSpeed": 6.5,
+        "mass": 75.0,
+        "maxSlopeDeg": 45.0,
+        "moveSpeed": 6.0,
+        "radius": 0.3499999940395355,
+        "sprintMultiplier": 1.600000023841858,
+        "stepUpHeight": 0.4000000059604645,
+        "velocity": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      "id": 13,
+      "mesh": {
+        "baseColor": [
+          0.2199999988079071,
+          0.6800000071525574,
+          0.9599999785423279,
+          1.0
+        ],
+        "castShadows": true,
+        "emissive": [
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "materialKey": "StandardPBR",
+        "materialPath": "materials/standard_pbr.mat",
+        "meshKey": "PlayerCapsule",
+        "metallic": 0.15000000596046448,
+        "primitive": {
+          "depth": 10.0,
+          "halfExtents": [
+            0.5,
+            0.5,
+            0.5
+          ],
+          "halfHeight": 0.550000011920929,
+          "radius": 0.3499999940395355,
+          "rings": 16,
+          "sectors": 24,
+          "type": "Capsule",
+          "uvTiling": 1.0,
+          "width": 10.0
+        },
+        "receiveShadows": true,
+        "reflectance": 0.5,
+        "roughness": 0.3499999940395355,
+        "visible": true
+      },
+      "name": "Player",
+      "parentId": 0,
+      "transform": {
+        "interpolate": true,
+        "position": [
+          0.0,
+          1.100000023841858,
+          4.5
+        ],
+        "rotation": [
+          1.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      }
+    },
+    {
+      "audioListener": {
+        "active": true,
+        "masterGain": 1.0
+      },
+      "camera": {
+        "farPlane": 500.0,
+        "fovYDeg": 60.0,
+        "mode": "ThirdPersonFollow",
+        "nearPlane": 0.10000000149011612,
+        "primary": true
+      },
+      "id": 14,
+      "name": "MainCamera",
+      "parentId": 0,
+      "transform": {
+        "interpolate": false,
+        "position": [
+          0.0,
+          4.0,
+          10.5
+        ],
+        "rotation": [
+          0.987688422203064,
+          -0.1564340591430664,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      }
+    }
+  ],
+  "scene": {
+    "clearColor": [
+      0.05000000074505806,
+      0.07000000029802322,
+      0.10999999940395355,
+      1.0
+    ],
+    "gravity": [
+      0.0,
+      -9.8100004196167,
+      0.0
+    ],
+    "iblDirectory": "ibl",
+    "indirectIntensity": 30000.0,
+    "name": "Default Playground"
+  },
+  "schemaVersion": 1
+}

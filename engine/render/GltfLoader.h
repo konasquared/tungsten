@@ -1,0 +1,98 @@
+#pragma once
+
+#include "engine/core/AssetHandle.h"
+#include "engine/core/AssetRegistry.h"
+#include "engine/core/Math.h"
+
+#include <filament/Box.h>
+#include <math/mat4.h>
+#include <math/vec3.h>
+
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace filament {
+class Engine;
+class Scene;
+
+namespace gltfio {
+class AssetLoader;
+class FilamentAsset;
+class MaterialProvider;
+class ResourceLoader;
+class TextureProvider;
+} // namespace gltfio
+} // namespace filament
+
+namespace tungsten {
+
+struct GltfAsset {
+    std::string name;
+    std::string path;
+    std::vector<uint8_t> bytes;
+    uint64_t version = 1;
+    filament::Box boundingBox = filament::Box().set({-0.5f, -0.5f, -0.5f}, {0.5f, 0.5f, 0.5f});
+};
+
+struct GltfInstance {
+    filament::gltfio::FilamentAsset* asset = nullptr;
+    filament::Scene* scene = nullptr;
+    AssetHandle<GltfAsset> model;
+    bool inScene = false;
+    bool visible = true;
+    bool castShadows = true;
+    bool receiveShadows = true;
+};
+
+class GltfLoader {
+public:
+    GltfLoader() = default;
+    ~GltfLoader();
+
+    GltfLoader(const GltfLoader&) = delete;
+    GltfLoader& operator=(const GltfLoader&) = delete;
+
+    bool Initialize(filament::Engine* engine);
+    void Shutdown();
+
+    AssetHandle<GltfAsset> LoadModel(const std::string& path);
+    bool ReloadModel(const AssetHandle<GltfAsset>& handle, std::string* outError = nullptr);
+    bool ReloadByPath(const std::string& path, std::string* outError = nullptr);
+
+    GltfInstance* CreateInstance(
+        const AssetHandle<GltfAsset>& model,
+        filament::Scene* scene,
+        bool visible = true,
+        bool castShadows = true,
+        bool receiveShadows = true);
+
+    GltfInstance* LoadAndCreateInstance(const std::string& path, filament::Scene* scene);
+
+    void DestroyInstance(GltfInstance* instance);
+    void DestroyAllInstances();
+
+    void SetInstanceTransform(GltfInstance* instance, const Mat4& worldMatrix);
+    void SetInstanceVisibility(
+        GltfInstance* instance,
+        bool visible,
+        bool castShadows,
+        bool receiveShadows);
+
+    AssetRegistry<GltfAsset>& Registry() { return m_registry; }
+    const AssetRegistry<GltfAsset>& Registry() const { return m_registry; }
+
+private:
+    filament::Engine* m_engine = nullptr;
+    filament::gltfio::MaterialProvider* m_materialProvider = nullptr;
+    filament::gltfio::AssetLoader* m_assetLoader = nullptr;
+    filament::gltfio::ResourceLoader* m_resourceLoader = nullptr;
+    filament::gltfio::TextureProvider* m_stbDecoder = nullptr;
+    filament::gltfio::TextureProvider* m_ktxDecoder = nullptr;
+
+    AssetRegistry<GltfAsset> m_registry;
+    std::vector<std::unique_ptr<GltfInstance>> m_instances;
+};
+
+} // namespace tungsten
