@@ -10,13 +10,15 @@ namespace tungsten {
 class AudioEngine;
 class GltfLoader;
 class MaterialManager;
+class ScriptSystem;
 class VirtualFileSystem;
 
 enum class HotReloadAssetType {
     Unknown = 0,
     Material,
     GltfModel,
-    AudioClip
+    AudioClip,
+    Script
 };
 
 struct HotReloadEvent {
@@ -33,7 +35,8 @@ public:
 
     AssetHotReloader() = default;
 
-    void BindSubsystems(MaterialManager* materials, GltfLoader* gltf, AudioEngine* audio, VirtualFileSystem* vfs);
+    void BindSubsystems(MaterialManager* materials, GltfLoader* gltf, AudioEngine* audio,
+                        VirtualFileSystem* vfs, ScriptSystem* scripts = nullptr);
 
     void WatchDirectory(const std::string& directory, bool recursive = true);
     void WatchFile(const std::string& path, HotReloadAssetType type = HotReloadAssetType::Unknown);
@@ -81,6 +84,7 @@ private:
     MaterialManager* m_materials = nullptr;
     GltfLoader* m_gltf = nullptr;
     AudioEngine* m_audio = nullptr;
+    ScriptSystem* m_scripts = nullptr;
 
     std::vector<WatchedDirectory> m_watchedDirs;
     std::vector<WatchedFile> m_watchedFiles;

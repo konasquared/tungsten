@@ -5,6 +5,7 @@
 #include "engine/core/Vfs.h"
 #include "engine/render/GltfLoader.h"
 #include "engine/render/MaterialManager.h"
+#include "engine/scripting/ScriptSystem.h"
 
 #include <algorithm>
 #include <cctype>
@@ -36,14 +37,19 @@ HotReloadAssetType AssetHotReloader::InferAssetType(const std::string& path) {
     if (ext == ".wav" || ext == ".ogg" || ext == ".mp3" || ext == ".flac") {
         return HotReloadAssetType::AudioClip;
     }
+    if (ext == ".luau" || ext == ".lua") {
+        return HotReloadAssetType::Script;
+    }
     return HotReloadAssetType::Unknown;
 }
 
-void AssetHotReloader::BindSubsystems(MaterialManager* materials, GltfLoader* gltf, AudioEngine* audio, VirtualFileSystem* vfs) {
+void AssetHotReloader::BindSubsystems(MaterialManager* materials, GltfLoader* gltf, AudioEngine* audio,
+                                     VirtualFileSystem* vfs, ScriptSystem* scripts) {
     m_vfs = vfs;
     m_materials = materials;
     m_gltf = gltf;
     m_audio = audio;
+    m_scripts = scripts;
 }
 
 void AssetHotReloader::SetPollInterval(float seconds) {
@@ -167,6 +173,13 @@ bool AssetHotReloader::ForceReloadFile(const std::string& path, std::string* out
             err = "AudioEngine is not bound";
         }
         break;
+    case HotReloadAssetType::Script:
+        if (m_scripts) {
+            ok = m_scripts->ReloadByPath(norm, &err);
+        } else {
+            err = "ScriptSystem is not bound";
+        }
+        break;
     case HotReloadAssetType::Unknown:
         err = "Unsupported hot-reload file type: " + norm;
         break;
@@ -228,17 +241,19 @@ size_t AssetHotReloader::Poll(float deltaSeconds) {
         int64_t curTime{};
         uint64_t curSize = 0;
         if (!TryStatFile(wf.path, curTime, curSize)) {
+            if (wf.type == HotReloadAssetType::Script) {
+                wf.hasStat = false;
+            }
             continue;
         }
         if (!wf.hasStat) {
             wf.lastWriteTime = curTime;
             wf.fileSize = curSize;
             wf.hasStat = true;
-            continue;
-        }
-        if (curTime != wf.lastWriteTime || curSize != wf.fileSize) {
-            wf.lastWriteTime = curTime;
-            wf.fileSize = curSize;
+            if (wf.type == HotReloadAssetType::Script) {
+                changedPaths.push_back(wf.path);
+            }
+        } else if (curTime != wf.lastWriteTime || curSize != wf.fileSize) {
             changedPaths.push_back(wf.path);
         }
     }

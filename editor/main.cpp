@@ -96,11 +96,12 @@ protected:
 
         SetupPlayInputBindings();
 
-        m_hotReloader.BindSubsystems(&m_materials, &m_gltf, &m_audio, &m_vfs);
+        m_hotReloader.BindSubsystems(&m_materials, &m_gltf, &m_audio, &m_vfs, &m_scripts);
         m_hotReloader.WatchDirectory(ResolveAssetPath("materials"), true);
         m_hotReloader.WatchDirectory("res://compiled_materials", true);
         m_hotReloader.WatchDirectory(ResolveAssetPath("models"), true);
         m_hotReloader.WatchDirectory(ResolveAssetPath("audio"), true);
+        m_hotReloader.WatchDirectory(ResolveAssetPath("scripts"), true);
         m_hotReloader.SetEventCallback([this](const HotReloadEvent& evt) {
             m_statusBanner = evt.message;
             m_statusIsError = !evt.success;
@@ -151,6 +152,10 @@ protected:
 
     void OnUpdate(float frameDt) override {
         m_lastFrameDt = frameDt;
+        auto scripts = m_world.Registry().view<const ScriptComponent>();
+        for (Entity entity : scripts) {
+            m_hotReloader.WatchFile(ProjectAssetPath(scripts.get<const ScriptComponent>(entity).path));
+        }
         m_hotReloader.Poll(frameDt);
 
         if (m_statusTimer > 0.0f) {
@@ -444,6 +449,10 @@ private:
         if (m_playPlayerEntity == NullEntity || !m_world.IsValid(m_playPlayerEntity)) {
             return;
         }
+        if (const auto* script = m_world.TryGetComponent<ScriptComponent>(m_playPlayerEntity);
+            script && script->IsActive()) {
+            return;
+        }
         auto& ccc = m_world.GetComponent<CharacterControllerComponent>(m_playPlayerEntity);
         auto& ptc = m_world.GetComponent<TransformComponent>(m_playPlayerEntity);
 
@@ -562,6 +571,7 @@ private:
 
         if (actions.requestNewScene) {
             m_session.NewScene(m_world, assetCtx);
+            ResetScenePlayback();
             m_render.SetClearColor(m_session.GetMetadata().clearColor);
             SyncPlayBindingsFromWorld();
             SetSimulationPaused(true);
@@ -620,6 +630,7 @@ private:
 
         if (!actions.openScenePath.empty()) {
             if (m_session.OpenScene(actions.openScenePath, m_world, assetCtx, &err)) {
+                ResetScenePlayback();
                 m_render.SetClearColor(m_session.GetMetadata().clearColor);
                 SyncPlayBindingsFromWorld();
                 SetSimulationPaused(true);
@@ -640,6 +651,7 @@ private:
 
         if (actions.requestPlay) {
             if (m_session.EnterPlayMode(m_world, assetCtx)) {
+                ResetScenePlayback();
                 SyncPlayBindingsFromWorld();
                 SetSimulationPaused(false);
                 m_sceneMutatedThisFrame = true;
@@ -667,6 +679,7 @@ private:
 
         if (actions.requestStop) {
             if (m_session.StopPlayMode(m_world, assetCtx)) {
+                ResetScenePlayback();
                 m_render.SetClearColor(m_session.GetMetadata().clearColor);
                 SyncPlayBindingsFromWorld();
                 SetSimulationPaused(true);

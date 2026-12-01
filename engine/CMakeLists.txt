@@ -15,6 +15,7 @@ add_library(tungsten-core STATIC
     platform/Input.cpp
     platform/Window.cpp
     render/CameraController.cpp
+    render/AnimationPlayer.cpp
     render/DebugDraw.cpp
     render/EnvironmentSystem.cpp
     render/GltfLoader.cpp
@@ -23,6 +24,8 @@ add_library(tungsten-core STATIC
     render/RenderContext.cpp
     render/RenderSystem.cpp
     render/SdlVulkanPlatform.cpp
+    scripting/ScriptBindings.cpp
+    scripting/ScriptSystem.cpp
 )
 
 add_dependencies(tungsten-core tungsten_materials)
@@ -51,4 +54,6 @@ target_link_libraries(tungsten-core PUBLIC
 
 target_link_libraries(tungsten-core PRIVATE
     nlohmann_json::nlohmann_json
+    Luau.Compiler
+    Luau.VM
 )

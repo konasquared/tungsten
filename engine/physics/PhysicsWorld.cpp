@@ -30,6 +30,7 @@
 
 #include "engine/core/Log.h"
 #include "engine/ecs/Components.h"
+#include "engine/ecs/TransformSystem.h"
 #include "engine/ecs/World.h"
 #include "engine/physics/PhysicsDebugRenderer.h"
 #include "engine/render/DebugDraw.h"
@@ -210,22 +211,6 @@ inline Quat FromJoltQuat(const JPH::Quat& q) {
     return Normalize(QuatFromXYZW(q.GetX(), q.GetY(), q.GetZ(), q.GetW()));
 }
 
-Mat4 ComputeEntityWorldMatrix(const World& world, Entity entity, int depth = 0) {
-    if (depth > 64 || !world.IsValid(entity)) {
-        return Mat4{1.0f};
-    }
-    const auto* tc = world.TryGetComponent<TransformComponent>(entity);
-    if (!tc) {
-        return Mat4{1.0f};
-    }
-    const Mat4 local = ComposeMatrix(tc->position, tc->rotation, tc->scale);
-    const Entity parent = world.GetParent(entity);
-    if (parent != NullEntity && world.IsValid(parent)) {
-        return ComputeEntityWorldMatrix(world, parent, depth + 1) * local;
-    }
-    return local;
-}
-
 void GetEntityWorldPose(const World& world, Entity entity, Vec3& outPos, Quat& outRot) {
     const auto* tc = world.TryGetComponent<TransformComponent>(entity);
     if (!tc) {
@@ -239,7 +224,7 @@ void GetEntityWorldPose(const World& world, Entity entity, Vec3& outPos, Quat& o
         outRot = Normalize(tc->rotation);
         return;
     }
-    const Mat4 worldMat = ComputeEntityWorldMatrix(world, entity);
+    const Mat4 worldMat = TransformSystem::ComputeWorldMatrix(world, entity);
     Vec3 unusedScale{1.0f, 1.0f, 1.0f};
     if (!DecomposeMatrix(worldMat, outPos, outRot, unusedScale)) {
         outPos = ExtractPosition(worldMat);
@@ -259,7 +244,7 @@ void SetEntityFromWorldPose(World& world, Entity entity, const Vec3& worldPos, c
         tc->dirty = true;
         return;
     }
-    const Mat4 parentWorld = ComputeEntityWorldMatrix(world, parent);
+    const Mat4 parentWorld = TransformSystem::ComputeWorldMatrix(world, parent);
     const Mat4 desiredWorld = ComposeMatrix(worldPos, Normalize(worldRot), tc->scale);
     const Mat4 localMat = InverseMat4(parentWorld) * desiredWorld;
     Vec3 localPos{};

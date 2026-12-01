@@ -285,6 +285,18 @@ std::string SceneSerializer::SerializeToString(
             ej["gltf"] = std::move(gj);
         }
 
+        if (const auto* animation = world.TryGetComponent<AnimationComponent>(e)) {
+            ej["animation"] = {
+                {"clip", animation->clip},
+                {"loop", animation->loop},
+                {"speed", animation->speed},
+                {"blendSeconds", animation->blendSeconds}
+            };
+        }
+        if (const auto* script = world.TryGetComponent<ScriptComponent>(e)) {
+            ej["script"] = {{"path", ProjectAssetPath(script->path)}, {"enabled", script->enabled}};
+        }
+
         if (const auto* lc = world.TryGetComponent<LightComponent>(e)) {
             ej["light"] = {
                 {"type", LightTypeToString(lc->type)},
@@ -541,6 +553,21 @@ bool SceneSerializer::DeserializeFromString(
                     if (ctx.gltf && !gltfPath.empty()) {
                         gc.asset = ctx.gltf->LoadModel(ProjectAssetPath(gltfPath));
                     }
+                }
+
+                if (ej.contains("animation") && ej["animation"].is_object()) {
+                    const auto& value = ej["animation"];
+                    auto& animation = outWorld.AddComponent<AnimationComponent>(e);
+                    animation.clip = value.value("clip", std::string{});
+                    animation.loop = value.value("loop", animation.loop);
+                    animation.speed = std::max(0.0f, value.value("speed", animation.speed));
+                    animation.blendSeconds = std::max(0.0f, value.value("blendSeconds", animation.blendSeconds));
+                }
+                if (ej.contains("script") && ej["script"].is_object()) {
+                    const auto& value = ej["script"];
+                    auto& script = outWorld.AddComponent<ScriptComponent>(e);
+                    script.path = ProjectAssetPath(value.value("path", std::string{}));
+                    script.enabled = value.value("enabled", script.enabled);
                 }
 
                 if (ej.contains("light") && ej["light"].is_object()) {

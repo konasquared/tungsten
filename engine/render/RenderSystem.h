@@ -33,7 +33,8 @@ public:
     bool Initialize(filament::Engine* engine);
     void Shutdown(filament::Scene* scene = nullptr, GltfLoader* gltfLoader = nullptr);
 
-    void Sync(World& world, filament::Scene* scene, GltfLoader* gltfLoader = nullptr);
+    void Sync(World& world, filament::Scene* scene, GltfLoader* gltfLoader = nullptr, float animationDt = 0.0f);
+    void ResetAnimations();
 
     size_t GetMeshRenderableCount() const { return m_meshRecords.size(); }
     size_t GetGltfInstanceCount() const { return m_gltfRecords.size(); }

@@ -9,6 +9,7 @@
 #include <filament/RenderableManager.h>
 #include <filament/Scene.h>
 #include <filament/TransformManager.h>
+#include <gltfio/Animator.h>
 #include <gltfio/AssetLoader.h>
 #include <gltfio/FilamentAsset.h>
 #include <gltfio/MaterialProvider.h>
@@ -309,7 +310,7 @@ GltfInstance* GltfLoader::CreateInstance(
         return nullptr;
     }
 
-    const GltfAsset* src = model.Get();
+    GltfAsset* const src = model.Get();
     if (!src || src->bytes.empty() || src->bytes.size() > std::numeric_limits<uint32_t>::max()) {
         return nullptr;
     }
@@ -388,7 +389,7 @@ GltfInstance* GltfLoader::CreateInstance(
 
     const filament::Aabb aabb = asset->getBoundingBox();
     if (aabb.min.x <= aabb.max.x && aabb.min.y <= aabb.max.y && aabb.min.z <= aabb.max.z) {
-        const_cast<GltfAsset*>(src)->boundingBox.set(aabb.min, aabb.max);
+        src->boundingBox.set(aabb.min, aabb.max);
     }
 
     auto instance = std::make_unique<GltfInstance>();
@@ -398,15 +399,36 @@ GltfInstance* GltfLoader::CreateInstance(
     instance->visible = visible;
     instance->castShadows = castShadows;
     instance->receiveShadows = receiveShadows;
+    auto* gltfInstance = asset->getInstance();
+    if (gltfInstance) {
+        instance->animation.Initialize(m_engine->getTransformManager(), *gltfInstance);
+        if (const auto* animator = gltfInstance->getAnimator(); animator && src->animationClips.empty()) {
+            for (size_t i = 0; i < animator->getAnimationCount(); ++i) {
+                const char* name = animator->getAnimationName(i);
+                src->animationClips.push_back(*name ? name : "#" + std::to_string(i));
+            }
+        }
+        instance->animation.Update(nullptr, 0.0f);
+    }
 
     auto& rm = m_engine->getRenderableManager();
     const utils::Entity* entities = asset->getEntities();
     const size_t entityCount = asset->getEntityCount();
+    const bool hasSkin = gltfInstance && gltfInstance->getSkinCount() > 0;
     for (size_t i = 0; i < entityCount; ++i) {
         const auto ri = rm.getInstance(entities[i]);
         if (ri) {
             rm.setCastShadows(ri, castShadows);
             rm.setReceiveShadows(ri, receiveShadows);
+            if (hasSkin) {
+                for (size_t primitive = 0; primitive < rm.getPrimitiveCount(ri); ++primitive) {
+                    if (rm.getEnabledAttributesAt(ri, primitive).test(filament::VertexAttribute::BONE_WEIGHTS)) {
+                        // The glTF bounding box describes the bind pose and can clip animated limbs.
+                        rm.setCulling(ri, false);
+                        break;
+                    }
+                }
+            }
         }
     }
 

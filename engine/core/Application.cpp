@@ -398,6 +398,11 @@ bool Application::Initialize(const AppConfig& config) {
         Shutdown();
         return false;
     }
+    if (!m_scripts.Initialize(m_world, m_input, m_physics, m_audio, m_cameraController, m_vfs)) {
+        TUNGSTEN_LOG_ERROR("App", "Luau VM initialization failed");
+        Shutdown();
+        return false;
+    }
 
     // Create default primary camera entity
     m_cameraEntity = m_world.CreateEntity("MainCamera");
@@ -440,6 +445,11 @@ bool Application::SaveProjectManifest(std::string* outError) {
     return ProjectManifestSerializer::SaveToFile(m_projectManifestPath, m_projectManifest, &m_vfs, outError);
 }
 
+void Application::ResetScenePlayback() {
+    m_scripts.Reset();
+    m_renderSystem.ResetAnimations();
+}
+
 int Application::Run() {
     if (!m_initialized) {
         return 1;
@@ -460,6 +470,13 @@ int Application::Run() {
     m_clock.Reset();
     const bool headless = IsHeadless();
     uint32_t renderedFrames = 0;
+    const auto fixedStep = [this](float dt) {
+        TransformSystem::CapturePreviousTransforms(m_world);
+        OnFixedUpdate(dt);
+        m_scripts.FixedUpdate(dt);
+        m_physics.Step(m_world, dt);
+        TransformSystem::UpdateWorldTransforms(m_world);
+    };
 
     while (!m_quitRequested) {
         const auto frameStart = std::chrono::steady_clock::now();
@@ -500,23 +517,19 @@ int Application::Run() {
         const double frameDt = headless ? (1.0 / 60.0) : m_clock.Tick();
         m_frameStats.RecordFrame(frameDt);
 
+        float animationDt = 0.0f;
         if (!m_simulationPaused) {
+            animationDt = static_cast<float>(frameDt);
+            m_scripts.Update(animationDt);
             m_accumulator.Accumulate(frameDt);
             while (m_accumulator.Step()) {
-                const float fdt = static_cast<float>(m_accumulator.GetFixedDt());
-                TransformSystem::CapturePreviousTransforms(m_world);
-                OnFixedUpdate(fdt);
-                m_physics.Step(m_world, fdt);
-                TransformSystem::UpdateWorldTransforms(m_world);
+                fixedStep(static_cast<float>(m_accumulator.GetFixedDt()));
             }
         } else {
             m_accumulator.Reset();
             if (m_singleStepRequested) {
-                const float fdt = static_cast<float>(m_accumulator.GetFixedDt());
-                TransformSystem::CapturePreviousTransforms(m_world);
-                OnFixedUpdate(fdt);
-                m_physics.Step(m_world, fdt);
-                TransformSystem::UpdateWorldTransforms(m_world);
+                animationDt = static_cast<float>(m_accumulator.GetFixedDt());
+                fixedStep(animationDt);
                 m_singleStepRequested = false;
             } else {
                 TransformSystem::UpdateWorldTransforms(m_world);
@@ -547,7 +560,7 @@ int Application::Run() {
         }
 
         m_env.SyncLights(m_world, m_render.GetScene());
-        m_renderSystem.Sync(m_world, m_render.GetScene(), &m_gltf);
+        m_renderSystem.Sync(m_world, m_render.GetScene(), &m_gltf, animationDt);
         if (m_debugLineMaterial.IsValid() &&
             m_debugDraw.GetBoundMaterial() != m_debugLineMaterial->material) {
             m_debugDraw.SetMaterial(m_debugLineMaterial->material);
@@ -617,6 +630,7 @@ void Application::Shutdown() {
 
     OnShutdown();
 
+    m_scripts.Shutdown();
     m_audio.Shutdown();
     m_physics.Shutdown();
     m_renderSystem.Shutdown(m_render.GetScene(), &m_gltf);

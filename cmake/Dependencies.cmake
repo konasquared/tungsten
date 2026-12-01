@@ -5,6 +5,14 @@ if(NOT TARGET EnTT::EnTT)
     add_subdirectory("${CMAKE_SOURCE_DIR}/third_party/entt" "${CMAKE_BINARY_DIR}/third_party/entt" EXCLUDE_FROM_ALL)
 endif()
 
+# Luau (only the compiler and VM are linked into the engine).
+if(NOT TARGET Luau.VM)
+    set(LUAU_BUILD_CLI OFF CACHE BOOL "" FORCE)
+    set(LUAU_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+    set(LUAU_BUILD_WEB OFF CACHE BOOL "" FORCE)
+    add_subdirectory("${CMAKE_SOURCE_DIR}/third_party/luau" "${CMAKE_BINARY_DIR}/third_party/luau" EXCLUDE_FROM_ALL)
+endif()
+
 # 2. SDL3 (Static, headless tests/examples disabled)
 if(NOT TARGET SDL3::SDL3-static)
     set(SDL_STATIC ON CACHE BOOL "" FORCE)

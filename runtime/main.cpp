@@ -101,11 +101,6 @@ protected:
         return true;
     }
 
-    void OnFixedUpdate(float fixedDt) override {
-        (void)fixedDt;
-        // Future Luau VM fixed-step hook.
-    }
-
     void OnUpdate(float frameDt) override {
         (void)frameDt;
 
@@ -118,12 +113,10 @@ protected:
         }
 
         DriveCharacterController();
-        // Future Luau VM per-frame update hook.
     }
 
     void OnShutdown() override {
         m_playerEntity = NullEntity;
-        // Future Luau VM teardown hook.
     }
 
 private:
@@ -148,6 +141,7 @@ private:
         m_input.BindAxis("MoveUp", SDL_SCANCODE_E, SDL_SCANCODE_Q);
         m_input.BindAction("Jump", SDL_SCANCODE_SPACE);
         m_input.BindAction("Sprint", SDL_SCANCODE_LSHIFT);
+        m_input.BindMouseButton("Fire", Input::MouseLeft);
         m_input.BindAction("ToggleDebug", SDL_SCANCODE_F3);
         m_input.BindAction("ToggleCapture", SDL_SCANCODE_ESCAPE);
     }
@@ -204,6 +198,10 @@ private:
 
     void DriveCharacterController() {
         if (m_playerEntity == NullEntity || !m_world.IsValid(m_playerEntity)) {
+            return;
+        }
+        if (const auto* script = m_world.TryGetComponent<ScriptComponent>(m_playerEntity);
+            script && script->IsActive()) {
             return;
         }
 

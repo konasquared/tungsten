@@ -3,6 +3,7 @@
 #include "engine/core/AssetHandle.h"
 #include "engine/core/AssetRegistry.h"
 #include "engine/core/Math.h"
+#include "engine/render/AnimationPlayer.h"
 
 #include <filament/Box.h>
 #include <math/mat4.h>
@@ -34,6 +35,7 @@ struct GltfAsset {
     std::string path;
     std::vector<uint8_t> bytes;
     uint64_t version = 1;
+    std::vector<std::string> animationClips;
     filament::Box boundingBox = filament::Box().set({-0.5f, -0.5f, -0.5f}, {0.5f, 0.5f, 0.5f});
 };
 
@@ -45,6 +47,7 @@ struct GltfInstance {
     bool visible = true;
     bool castShadows = true;
     bool receiveShadows = true;
+    AnimationPlayer animation;
 };
 
 class GltfLoader {

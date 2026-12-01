@@ -30,6 +30,13 @@ void CopyEntityComponents(World& world, Entity src, Entity dst) {
     if (const auto* gc = world.TryGetComponent<GltfInstanceComponent>(src)) {
         world.AddComponent<GltfInstanceComponent>(dst, *gc);
     }
+    if (const auto* animation = world.TryGetComponent<AnimationComponent>(src)) {
+        auto& copy = world.AddComponent<AnimationComponent>(dst, *animation);
+        copy.restart = 0;
+    }
+    if (const auto* script = world.TryGetComponent<ScriptComponent>(src)) {
+        world.AddComponent<ScriptComponent>(dst, *script);
+    }
     if (const auto* lc = world.TryGetComponent<LightComponent>(src)) {
         world.AddComponent<LightComponent>(dst, *lc);
     }

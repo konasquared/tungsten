@@ -6,6 +6,15 @@ namespace tungsten {
 
 namespace {
 
+Mat4 ComputeWorldMatrixAtDepth(const World& world, Entity entity, int depth) {
+    const auto* transform = world.TryGetComponent<TransformComponent>(entity);
+    if (!transform || depth > 64) {
+        return Mat4{1.0f};
+    }
+    const Mat4 local = ComposeMatrix(transform->position, transform->rotation, transform->scale);
+    return ComputeWorldMatrixAtDepth(world, world.GetParent(entity), depth + 1) * local;
+}
+
 void PropagateExactSubtree(entt::registry& reg, Entity entity, const Mat4& parentWorld) {
     auto* xf = reg.try_get<TransformComponent>(entity);
     if (!xf) {
@@ -62,6 +71,10 @@ void PropagateInterpolatedSubtree(entt::registry& reg,
 }
 
 } // namespace
+
+Mat4 TransformSystem::ComputeWorldMatrix(const World& world, Entity entity) {
+    return ComputeWorldMatrixAtDepth(world, entity, 0);
+}
 
 void TransformSystem::CapturePreviousTransforms(World& world) {
     auto view = world.Registry().view<TransformComponent>();

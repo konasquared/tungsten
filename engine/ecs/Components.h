@@ -94,6 +94,21 @@ struct GltfInstanceComponent {
     bool visible = true;
 };
 
+struct AnimationComponent {
+    std::string clip;
+    bool loop = true;
+    float speed = 1.0f;
+    float blendSeconds = 0.2f;
+    uint32_t restart = 0;
+};
+
+struct ScriptComponent {
+    std::string path;
+    bool enabled = true;
+
+    bool IsActive() const { return enabled && !path.empty(); }
+};
+
 enum class LightType {
     Directional,
     Point,

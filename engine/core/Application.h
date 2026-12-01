@@ -18,6 +18,7 @@
 #include "engine/render/MeshManager.h"
 #include "engine/render/RenderContext.h"
 #include "engine/render/RenderSystem.h"
+#include "engine/scripting/ScriptSystem.h"
 
 #include <backend/DriverEnums.h>
 
@@ -120,6 +121,7 @@ protected:
     virtual void OnShutdown() {}
 
     bool LoadDefaultMaterials();
+    void ResetScenePlayback();
 
     AppConfig m_config;
     ProjectManifest m_projectManifest;
@@ -138,6 +140,7 @@ protected:
     RenderSystem m_renderSystem;
     World m_world;
     CameraController m_cameraController;
+    ScriptSystem m_scripts;
 
     Clock m_clock;
     FrameStats m_frameStats;

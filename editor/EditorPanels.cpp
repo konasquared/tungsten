@@ -51,7 +51,8 @@ enum class BrowserAssetKind {
     Scene,
     Model,
     Material,
-    Audio
+    Audio,
+    Script
 };
 
 BrowserAssetKind ClassifyAsset(std::string_view path) {
@@ -72,6 +73,9 @@ BrowserAssetKind ClassifyAsset(std::string_view path) {
     if (ext == ".wav" || ext == ".ogg" || ext == ".mp3" || ext == ".flac") {
         return BrowserAssetKind::Audio;
     }
+    if (ext == ".luau" || ext == ".lua") {
+        return BrowserAssetKind::Script;
+    }
     return BrowserAssetKind::Other;
 }
 
@@ -81,6 +85,7 @@ const char* KindBadge(BrowserAssetKind kind) {
     case BrowserAssetKind::Model: return "[GLTF]";
     case BrowserAssetKind::Material: return "[MAT]";
     case BrowserAssetKind::Audio: return "[AUD]";
+    case BrowserAssetKind::Script: return "[LUAU]";
     case BrowserAssetKind::Other: return "[FILE]";
     }
     return "[FILE]";
@@ -726,6 +731,74 @@ void EditorPanels::DrawInspectorPanel(
             }
         }
 
+        if (auto* animation = world.TryGetComponent<AnimationComponent>(sel)) {
+            bool keep = true;
+            if (ImGui::CollapsingHeader("Animation", &keep, ImGuiTreeNodeFlags_DefaultOpen)) {
+                bool changed = false;
+                const auto* model = world.TryGetComponent<GltfInstanceComponent>(sel);
+                const auto* asset = model ? model->asset.Get() : nullptr;
+                if (ImGui::BeginCombo("Clip", animation->clip.empty() ? "Bind pose" : animation->clip.c_str())) {
+                    if (ImGui::Selectable("Bind pose", animation->clip.empty())) {
+                        animation->clip.clear();
+                        changed = true;
+                    }
+                    if (asset) {
+                        for (const auto& clip : asset->animationClips) {
+                            if (ImGui::Selectable(clip.c_str(), animation->clip == clip)) {
+                                animation->clip = clip;
+                                changed = true;
+                            }
+                        }
+                    }
+                    ImGui::EndCombo();
+                }
+                changed |= ImGui::Checkbox("Loop##Animation", &animation->loop);
+                changed |= ImGui::DragFloat("Speed##Animation", &animation->speed, 0.05f, 0.0f, 10.0f,
+                                            "%.2f", ImGuiSliderFlags_AlwaysClamp);
+                changed |= ImGui::DragFloat("Cross-fade (s)", &animation->blendSeconds, 0.01f, 0.0f, 10.0f,
+                                            "%.2f", ImGuiSliderFlags_AlwaysClamp);
+                if (changed) {
+                    ctx.session->MarkDirty();
+                    actions.sceneMutated = true;
+                }
+            }
+            if (!keep) {
+                world.RemoveComponent<AnimationComponent>(sel);
+                ctx.session->MarkDirty();
+                actions.sceneMutated = true;
+            }
+        }
+
+        if (auto* script = world.TryGetComponent<ScriptComponent>(sel)) {
+            bool keep = true;
+            if (ImGui::CollapsingHeader("Script", &keep, ImGuiTreeNodeFlags_DefaultOpen)) {
+                char path[512]{};
+                std::snprintf(path, sizeof(path), "%s", script->path.c_str());
+                bool changed = ImGui::InputTextWithHint("Path##Script", "res://scripts/example.luau", path, sizeof(path));
+                if (changed) {
+                    script->path = path;
+                }
+                if (ImGui::BeginDragDropTarget()) {
+                    if (const auto* payload = ImGui::AcceptDragDropPayload("TUNGSTEN_ASSET_PATH")) {
+                        const char* droppedPath = static_cast<const char*>(payload->Data);
+                        if (ClassifyAsset(droppedPath) == BrowserAssetKind::Script) {
+                            script->path = droppedPath;
+                            changed = true;
+                        }
+                    }
+                    ImGui::EndDragDropTarget();
+                }
+                changed |= ImGui::Checkbox("Enabled##Script", &script->enabled);
+                if (changed) {
+                    ctx.session->MarkDirty();
+                }
+            }
+            if (!keep) {
+                world.RemoveComponent<ScriptComponent>(sel);
+                ctx.session->MarkDirty();
+            }
+        }
+
         // LightComponent
         if (auto* lc = world.TryGetComponent<LightComponent>(sel)) {
             bool keep = true;
@@ -938,6 +1011,15 @@ void EditorPanels::DrawInspectorPanel(
                 ctx.session->MarkDirty();
                 actions.sceneMutated = true;
             }
+            if (world.HasComponent<GltfInstanceComponent>(sel) &&
+                !world.HasComponent<AnimationComponent>(sel) && ImGui::MenuItem("Animation")) {
+                world.AddComponent<AnimationComponent>(sel);
+                ctx.session->MarkDirty();
+            }
+            if (!world.HasComponent<ScriptComponent>(sel) && ImGui::MenuItem("Script")) {
+                world.AddComponent<ScriptComponent>(sel);
+                ctx.session->MarkDirty();
+            }
             if (!world.HasComponent<LightComponent>(sel) && ImGui::MenuItem("Light")) {
                 auto& lc = world.AddComponent<LightComponent>(sel);
                 lc.type = LightType::Point;
@@ -1022,8 +1104,8 @@ void EditorPanels::DrawBottomDockPanel(
                 ImGui::Text("Dir: %s", state.currentAssetDir.c_str());
                 ImGui::SameLine();
                 ImGui::SetNextItemWidth(130.0f);
-                const char* typeOpts[] = {"All Types", "Scenes", "Models", "Materials", "Audio"};
-                ImGui::Combo("##AssetTypeFilter", &state.assetTypeFilter, typeOpts, 5);
+                const char* typeOpts[] = {"All Types", "Scenes", "Models", "Materials", "Audio", "Scripts"};
+                ImGui::Combo("##AssetTypeFilter", &state.assetTypeFilter, typeOpts, IM_ARRAYSIZE(typeOpts));
                 ImGui::SameLine();
                 ImGui::SetNextItemWidth(180.0f);
                 ImGui::InputTextWithHint("##AssetSearch", "Filter files...", state.assetFilter, sizeof(state.assetFilter));
@@ -1080,6 +1162,7 @@ void EditorPanels::DrawBottomDockPanel(
                     if (state.assetTypeFilter == 2 && kind != BrowserAssetKind::Model) continue;
                     if (state.assetTypeFilter == 3 && kind != BrowserAssetKind::Material) continue;
                     if (state.assetTypeFilter == 4 && kind != BrowserAssetKind::Audio) continue;
+                    if (state.assetTypeFilter == 5 && kind != BrowserAssetKind::Script) continue;
 
                     const std::string itemLabel = std::string(KindBadge(kind)) + " " + filename;
                     if (ImGui::Selectable(itemLabel.c_str(), false, ImGuiSelectableFlags_AllowDoubleClick)) {

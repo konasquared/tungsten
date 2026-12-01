@@ -87,7 +87,13 @@ void RenderSystem::ApplyMaterialParameters(const MeshComponent& mc, const MeshRe
     }
 }
 
-void RenderSystem::Sync(World& world, filament::Scene* scene, GltfLoader* gltfLoader) {
+void RenderSystem::ResetAnimations() {
+    for (auto& [entity, record] : m_gltfRecords) {
+        record.instance->animation.Reset();
+    }
+}
+
+void RenderSystem::Sync(World& world, filament::Scene* scene, GltfLoader* gltfLoader, float animationDt) {
     if (!m_engine || !scene) {
         return;
     }
@@ -213,7 +219,7 @@ void RenderSystem::Sync(World& world, filament::Scene* scene, GltfLoader* gltfLo
             world.IsValid(entity) ? world.TryGetComponent<GltfInstanceComponent>(entity) : nullptr;
         const GltfAsset* gltfPtr = gc ? gc->asset.Get() : nullptr;
         const bool stale =
-            !gc || !gltfPtr ||
+            !gc || !world.HasComponent<TransformComponent>(entity) || !gltfPtr ||
             it->second.modelSlot != gc->asset.SlotIndex() ||
             it->second.modelGen != gc->asset.Generation() ||
             it->second.modelVersion != gltfPtr->version;
@@ -237,27 +243,22 @@ void RenderSystem::Sync(World& world, filament::Scene* scene, GltfLoader* gltfLo
         }
 
         auto existing = m_gltfRecords.find(entity);
+        GltfInstance* instance = nullptr;
         if (existing == m_gltfRecords.end()) {
-            GltfInstance* inst = gltfLoader->CreateInstance(
+            instance = gltfLoader->CreateInstance(
                 gc.asset, scene, gc.visible, gc.castShadows, gc.receiveShadows);
-            if (!inst) {
+            if (!instance) {
                 continue;
             }
-            gltfLoader->SetInstanceTransform(inst, tc.interpolatedWorldMatrix);
             m_gltfRecords.emplace(
                 entity,
-                GltfRenderRecord{inst, gc.asset.SlotIndex(), gc.asset.Generation(), gc.asset->version});
-            continue;
+                GltfRenderRecord{instance, gc.asset.SlotIndex(), gc.asset.Generation(), gc.asset->version});
+        } else {
+            instance = existing->second.instance;
+            gltfLoader->SetInstanceVisibility(instance, gc.visible, gc.castShadows, gc.receiveShadows);
         }
-
-        if (existing->second.instance) {
-            gltfLoader->SetInstanceTransform(existing->second.instance, tc.interpolatedWorldMatrix);
-            gltfLoader->SetInstanceVisibility(
-                existing->second.instance,
-                gc.visible,
-                gc.castShadows,
-                gc.receiveShadows);
-        }
+        gltfLoader->SetInstanceTransform(instance, tc.interpolatedWorldMatrix);
+        instance->animation.Update(world.TryGetComponent<AnimationComponent>(entity), animationDt);
     }
 }
 
