@@ -4,6 +4,7 @@ add_library(tungsten-core STATIC
     core/Application.cpp
     core/HotReloader.cpp
     core/Log.cpp
+    core/ProjectManifest.cpp
     core/Time.cpp
     core/Vfs.cpp
     ecs/SceneSerializer.cpp
@@ -17,7 +18,6 @@ add_library(tungsten-core STATIC
     render/DebugDraw.cpp
     render/EnvironmentSystem.cpp
     render/GltfLoader.cpp
-    render/ImGuiLayer.cpp
     render/MaterialManager.cpp
     render/MeshManager.cpp
     render/RenderContext.cpp

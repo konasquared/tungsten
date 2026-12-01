@@ -2,6 +2,7 @@
 
 #include "engine/audio/AudioEngine.h"
 #include "engine/core/AssetHandle.h"
+#include "engine/core/ProjectManifest.h"
 #include "engine/core/Time.h"
 #include "engine/core/Types.h"
 #include "engine/core/Vfs.h"
@@ -13,7 +14,6 @@
 #include "engine/render/DebugDraw.h"
 #include "engine/render/EnvironmentSystem.h"
 #include "engine/render/GltfLoader.h"
-#include "engine/render/ImGuiLayer.h"
 #include "engine/render/MaterialManager.h"
 #include "engine/render/MeshManager.h"
 #include "engine/render/RenderContext.h"
@@ -24,6 +24,12 @@
 #include <cstdint>
 #include <string>
 
+namespace filament {
+class View;
+} // namespace filament
+
+union SDL_Event;
+
 namespace tungsten {
 
 enum class MaterialSourceMode {
@@ -32,7 +38,7 @@ enum class MaterialSourceMode {
 };
 
 struct AppConfig {
-    std::string title = "Tungsten Engine Sandbox";
+    std::string title = "Tungsten Runtime";
     uint32_t width = 1280;
     uint32_t height = 720;
     filament::backend::Backend backend = filament::backend::Backend::VULKAN;
@@ -40,9 +46,14 @@ struct AppConfig {
     uint32_t headlessFrames = 0;
     MaterialSourceMode materialSource = MaterialSourceMode::Matc;
     std::string assetRoot;
+    std::string projectManifestPath;
     bool vsync = true;
     uint32_t maxFps = 0;
-    std::string uiSettingsPath = "user://imgui.ini";
+    bool useManifestWindowSize = true;
+    bool widthOverridden = false;
+    bool heightOverridden = false;
+    bool vsyncOverridden = false;
+    bool maxFpsOverridden = false;
 };
 
 bool ParseCommandLine(
@@ -73,6 +84,11 @@ public:
     const AppConfig& GetConfig() const { return m_config; }
     bool IsHeadless() const { return m_config.headlessFrames > 0; }
 
+    const ProjectManifest& GetProjectManifest() const { return m_projectManifest; }
+    const std::string& GetProjectManifestPath() const { return m_projectManifestPath; }
+    void ApplyProjectManifest(const ProjectManifest& manifest);
+    bool SaveProjectManifest(std::string* outError = nullptr);
+
     void SetFixedTickRate(uint32_t hz);
     uint32_t GetFixedTickRate() const { return m_fixedTickHz; }
     void SetInterpolationEnabled(bool enabled) { m_interpolationEnabled = enabled; }
@@ -88,16 +104,26 @@ public:
 
 protected:
     virtual bool OnInitialize() { return true; }
+    virtual void OnSDLEvent(const SDL_Event& event) { (void)event; }
+    virtual void OnWindowResized(uint32_t width, uint32_t height, float contentScale) {
+        (void)width;
+        (void)height;
+        (void)contentScale;
+    }
+    virtual bool WantsCaptureKeyboard() const { return false; }
+    virtual bool WantsCaptureMouse() const { return false; }
     virtual void OnFixedUpdate(float fixedDt) { (void)fixedDt; }
     virtual void OnUpdate(float frameDt) { (void)frameDt; }
     virtual void OnDrawDebug(DebugDraw& debugDraw) { (void)debugDraw; }
-    virtual void OnRenderUI() {}
-    virtual void OnPostUI() {}
+    virtual void OnRenderOverlay(float frameDt) { (void)frameDt; }
+    virtual filament::View* GetOverlayView() const { return nullptr; }
     virtual void OnShutdown() {}
 
     bool LoadDefaultMaterials();
 
     AppConfig m_config;
+    ProjectManifest m_projectManifest;
+    std::string m_projectManifestPath = std::string(ProjectManifest::kDefaultVirtualPath);
     VirtualFileSystem m_vfs;
     Window m_window;
     Input m_input;
@@ -107,7 +133,6 @@ protected:
     GltfLoader m_gltf;
     EnvironmentSystem m_env;
     DebugDraw m_debugDraw;
-    ImGuiLayer m_imgui;
     PhysicsWorld m_physics;
     AudioEngine m_audio;
     RenderSystem m_renderSystem;

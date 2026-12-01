@@ -1,0 +1,37 @@
+{
+  "schemaVersion": 1,
+  "project": {
+    "name": "Tungsten Playground",
+    "version": "0.1.0",
+    "author": "",
+    "description": "Default Tungsten 3D project",
+    "entryScene": "res://scenes/default_playground.scene.json"
+  },
+  "window": {
+    "width": 1920,
+    "height": 1080
+  },
+  "simulation": {
+    "fixedTickHz": 60
+  },
+  "rendering": {
+    "antiAliasing": "",
+    "msaa": {
+      "enabled": true,
+      "sampleCount": 4
+    },
+    "dithering": "Temporal",
+    "shadowType": "PCF",
+    "toneMapper": "PBRNeutral",
+    "postProcessing": true,
+    "bloom": {
+      "enabled": true,
+      "strength": 0.5
+    },
+    "ambientOcclusion": {
+      "enabled": true
+    },
+    "vsync": true,
+    "maxFps": 0
+  }
+}

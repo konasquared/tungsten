@@ -3,6 +3,7 @@
 #include "editor/EditorPanels.h"
 #include "editor/EditorSession.h"
 #include "editor/EditorState.h"
+#include "editor/ImGuiLayer.h"
 #include "editor/TransformGizmo.h"
 
 #include "engine/core/Application.h"
@@ -68,6 +69,15 @@ public:
 
 protected:
     bool OnInitialize() override {
+        const uint32_t uiW = IsHeadless() ? m_config.width : m_window.GetWidth();
+        const uint32_t uiH = IsHeadless() ? m_config.height : m_window.GetHeight();
+        const float uiScale = IsHeadless() ? 1.0f : m_window.GetContentScale();
+        if (!m_imgui.Initialize(m_render.GetEngine(), uiW, uiH, uiScale, uiScale,
+                                IsHeadless() ? nullptr : &m_vfs, "user://editor/imgui.ini")) {
+            TUNGSTEN_LOG_ERROR("Editor", "ImGuiLayer initialization failed");
+            return false;
+        }
+
         SetAutoCameraUpdate(false);
         SetSimulationPaused(true);
 
@@ -104,7 +114,10 @@ protected:
         m_meshes.CreateCapsule(0.35f, 0.55f, 16, 24, "PlayerCapsule");
 
         const SceneAssetContext assetCtx = BuildAssetContext();
-        const std::string defaultScene = ResolveAssetPath("scenes/default_playground.scene.json");
+        const std::string fallbackScene = ResolveAssetPath("scenes/default_playground.scene.json");
+        const std::string defaultScene = m_projectManifest.entryScene.empty()
+            ? fallbackScene
+            : ResolveSceneArgument(m_vfs, m_projectManifest.entryScene);
         const std::string targetScene = m_initialScenePath.empty()
             ? defaultScene : ResolveSceneArgument(m_vfs, m_initialScenePath);
 
@@ -127,7 +140,10 @@ protected:
         m_editorCamera.SetPose(Vec3{0.0f, 6.5f, 14.5f}, 0.0f, -22.0f);
         m_editorCamera.SetFocusPoint(Vec3{0.0f, 1.0f, 0.0f}, 14.5f);
 
-        m_window.SetTitle("Tungsten Editor");
+        const std::string editorTitle = m_projectManifest.name.empty()
+            ? std::string("Tungsten Editor")
+            : ("Tungsten Editor - " + m_projectManifest.name);
+        m_window.SetTitle(editorTitle);
         TUNGSTEN_LOG_INFO("Editor", "Tungsten Editor ready (entities={}, watchedAssets={})",
                           m_world.EntityCount(), m_hotReloader.GetWatchedFileCount());
         return true;
@@ -178,7 +194,32 @@ protected:
         }
     }
 
-    void OnRenderUI() override {
+    void OnSDLEvent(const SDL_Event& event) override {
+        m_imgui.ProcessSDLEvent(event);
+    }
+
+    void OnWindowResized(uint32_t width, uint32_t height, float contentScale) override {
+        m_imgui.Resize(width, height, contentScale, contentScale);
+    }
+
+    bool WantsCaptureKeyboard() const override {
+        return m_imgui.WantCaptureKeyboard();
+    }
+
+    bool WantsCaptureMouse() const override {
+        return m_imgui.WantCaptureMouse();
+    }
+
+    void OnRenderOverlay(float frameDt) override {
+        m_imgui.Render(frameDt, [this]() { RenderEditorUI(); });
+        UpdateViewportAndCamera();
+    }
+
+    filament::View* GetOverlayView() const override {
+        return m_imgui.GetOverlayView();
+    }
+
+    void RenderEditorUI() {
         if (IsHeadless()) {
             const float w = static_cast<float>(m_window.GetWidth());
             const float h = static_cast<float>(m_window.GetHeight());
@@ -207,6 +248,8 @@ protected:
         panelCtx.prefs = &m_prefs;
         panelCtx.gizmoOp = &m_gizmoOp;
         panelCtx.gizmoSpace = &m_gizmoSpace;
+        panelCtx.projectManifest = &m_projectManifest;
+        panelCtx.projectManifestPath = m_projectManifestPath;
         panelCtx.logEntries = &logSnapshot;
         panelCtx.statusBanner = m_statusBanner;
         panelCtx.statusIsError = m_statusIsError;
@@ -221,6 +264,7 @@ protected:
         m_dockLayout.DrawSplitters(io.DisplaySize.x, io.DisplaySize.y, m_prefs);
         EditorPanels::DrawViewportOverlay(panelCtx, m_viewportRect, actions);
         EditorPanels::DrawFileDialogModal(panelCtx, m_panelState, actions);
+        EditorPanels::DrawProjectSettingsModal(panelCtx, m_panelState, actions);
 
         // Gizmo & Viewport camera/picking (Edit or Paused mode)
         if (m_session.GetPlayMode() != EditorPlayMode::Playing) {
@@ -282,7 +326,7 @@ protected:
         ProcessUIActions(actions);
     }
 
-    void OnPostUI() override {
+    void UpdateViewportAndCamera() {
         // 1. Update Filament main View viewport to match center editor pane
         const float scaleX = IsHeadless() ? 1.0f : m_window.GetContentScale();
         const float scaleY = scaleX;
@@ -329,6 +373,7 @@ protected:
     }
 
     void OnShutdown() override {
+        m_imgui.Shutdown();
         Log::ClearSink();
     }
 
@@ -550,6 +595,29 @@ private:
             m_panelState.showFileModal = true;
         }
 
+        if (actions.requestProjectSettingsDialog) {
+            m_panelState.showProjectSettingsModal = true;
+        }
+
+        if (actions.applyProjectManifest) {
+            ApplyProjectManifest(actions.updatedProjectManifest);
+            if (!IsHeadless()) {
+                const std::string editorTitle = m_projectManifest.name.empty()
+                    ? std::string("Tungsten Editor")
+                    : ("Tungsten Editor - " + m_projectManifest.name);
+                m_window.SetTitle(editorTitle);
+            }
+            if (actions.saveProjectManifest) {
+                if (SaveProjectManifest(&err)) {
+                    SetStatus("Saved project settings", false);
+                } else {
+                    SetStatus(err, true);
+                }
+            } else {
+                SetStatus("Applied project settings", false);
+            }
+        }
+
         if (!actions.openScenePath.empty()) {
             if (m_session.OpenScene(actions.openScenePath, m_world, assetCtx, &err)) {
                 m_render.SetClearColor(m_session.GetMetadata().clearColor);
@@ -683,6 +751,7 @@ private:
 
     std::string m_initialScenePath;
 
+    ImGuiLayer m_imgui;
     EditorSession m_session;
     EditorCamera m_editorCamera;
     EditorDockLayout m_dockLayout;
@@ -735,6 +804,7 @@ int main(int argc, char** argv) {
     config.title = "Tungsten Editor";
     config.width = 1600;
     config.height = 900;
+    config.useManifestWindowSize = false;
 
     bool showHelp = false;
     std::string parseError;
@@ -750,7 +820,6 @@ int main(int argc, char** argv) {
         return 0;
     }
 
-    config.uiSettingsPath = "user://editor/imgui.ini";
     TungstenEditorApp app(std::move(scenePath));
     if (!app.Initialize(config)) {
         return 1;

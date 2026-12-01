@@ -7,6 +7,7 @@ function(tungsten_add_test TARGET_NAME SOURCE_FILE)
 endfunction()
 
 tungsten_add_test(test_core_assets test_core_assets.cpp)
+tungsten_add_test(test_project_manifest test_project_manifest.cpp)
 tungsten_add_test(test_vfs test_vfs.cpp)
 tungsten_add_test(test_ecs_transform test_ecs_transform.cpp)
 tungsten_add_test(test_input_camera test_input_camera.cpp)

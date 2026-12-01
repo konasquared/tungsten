@@ -57,6 +57,9 @@ enum class BrowserAssetKind {
 BrowserAssetKind ClassifyAsset(std::string_view path) {
     const std::string fn = VirtualPathFilename(path);
     const std::string ext = ToLowerStr(VirtualPathExtension(path));
+    if (HasSuffix(fn, ".tungsten.json")) {
+        return BrowserAssetKind::Other;
+    }
     if (HasSuffix(fn, ".scene.json") || ext == ".json") {
         return BrowserAssetKind::Scene;
     }
@@ -257,6 +260,10 @@ void EditorPanels::DrawMenuBar(
         }
         if (ImGui::MenuItem("Save As...", "Ctrl+Shift+S")) {
             actions.requestSaveAsDialog = true;
+        }
+        ImGui::Separator();
+        if (ImGui::MenuItem("Project Settings...")) {
+            actions.requestProjectSettingsDialog = true;
         }
         ImGui::Separator();
         if (ImGui::MenuItem("Quit", "Alt+F4")) {
@@ -1260,6 +1267,188 @@ void EditorPanels::DrawFileDialogModal(
         }
         ImGui::EndPopup();
     }
+}
+
+void EditorPanels::DrawProjectSettingsModal(
+    EditorPanelContext& ctx,
+    EditorPanelState& state,
+    EditorUIActions& actions) {
+    const char* popupId = "Project Settings";
+    if (state.showProjectSettingsModal) {
+        if (ctx.projectManifest) {
+            state.projectSettingsDraft = *ctx.projectManifest;
+        } else {
+            state.projectSettingsDraft = ProjectManifest{};
+        }
+        std::snprintf(state.projectNameBuf, sizeof(state.projectNameBuf), "%s",
+                      state.projectSettingsDraft.name.c_str());
+        std::snprintf(state.projectVersionBuf, sizeof(state.projectVersionBuf), "%s",
+                      state.projectSettingsDraft.version.c_str());
+        std::snprintf(state.projectAuthorBuf, sizeof(state.projectAuthorBuf), "%s",
+                      state.projectSettingsDraft.author.c_str());
+        std::snprintf(state.projectDescBuf, sizeof(state.projectDescBuf), "%s",
+                      state.projectSettingsDraft.description.c_str());
+        std::snprintf(state.projectEntrySceneBuf, sizeof(state.projectEntrySceneBuf), "%s",
+                      state.projectSettingsDraft.entryScene.c_str());
+        ImGui::OpenPopup(popupId);
+        state.showProjectSettingsModal = false;
+    }
+
+    ImGui::SetNextWindowSize(ImVec2(560.0f, 540.0f), ImGuiCond_FirstUseEver);
+    if (!ImGui::BeginPopupModal(popupId, nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+        return;
+    }
+
+    ProjectManifest& draft = state.projectSettingsDraft;
+    if (!ctx.projectManifestPath.empty()) {
+        ImGui::TextDisabled("Manifest: %s", ctx.projectManifestPath.c_str());
+    }
+
+    if (ImGui::BeginTabBar("##ProjectSettingsTabs")) {
+        if (ImGui::BeginTabItem("Project")) {
+            ImGui::Spacing();
+            if (ImGui::InputText("Name", state.projectNameBuf, sizeof(state.projectNameBuf))) {
+                draft.name = state.projectNameBuf;
+            }
+            if (ImGui::InputText("Version", state.projectVersionBuf, sizeof(state.projectVersionBuf))) {
+                draft.version = state.projectVersionBuf;
+            }
+            if (ImGui::InputText("Author", state.projectAuthorBuf, sizeof(state.projectAuthorBuf))) {
+                draft.author = state.projectAuthorBuf;
+            }
+            if (ImGui::InputTextMultiline("Description", state.projectDescBuf, sizeof(state.projectDescBuf),
+                                          ImVec2(0.0f, 60.0f))) {
+                draft.description = state.projectDescBuf;
+            }
+
+            ImGui::Separator();
+            ImGui::TextUnformatted("Startup & Runtime");
+            if (ImGui::InputText("Entry Scene", state.projectEntrySceneBuf, sizeof(state.projectEntrySceneBuf))) {
+                draft.entryScene = state.projectEntrySceneBuf;
+            }
+
+            if (ctx.session && !ctx.session->GetCurrentScenePath().empty()) {
+                if (ImGui::Button("Use Current Scene")) {
+                    draft.entryScene = ctx.session->GetCurrentScenePath();
+                    std::snprintf(state.projectEntrySceneBuf, sizeof(state.projectEntrySceneBuf), "%s",
+                                  draft.entryScene.c_str());
+                }
+            }
+
+            if (ctx.assetCtx.vfs) {
+                const auto scenes = ctx.assetCtx.vfs->ListDir("res://scenes", false);
+                if (!scenes.empty()) {
+                    if (ImGui::BeginCombo("Pick Scene", draft.entryScene.c_str())) {
+                        for (const auto& entry : scenes) {
+                            if (entry.isDirectory || !HasSuffix(entry.name, ".scene.json")) {
+                                continue;
+                            }
+                            const bool selected = (entry.virtualPath == draft.entryScene);
+                            if (ImGui::Selectable(entry.virtualPath.c_str(), selected)) {
+                                draft.entryScene = entry.virtualPath;
+                                std::snprintf(state.projectEntrySceneBuf, sizeof(state.projectEntrySceneBuf), "%s",
+                                              draft.entryScene.c_str());
+                            }
+                        }
+                        ImGui::EndCombo();
+                    }
+                }
+            }
+
+            ImGui::Spacing();
+            int winW = static_cast<int>(draft.defaultWidth);
+            int winH = static_cast<int>(draft.defaultHeight);
+            if (ImGui::DragInt("Default Width", &winW, 8.0f, 320, 7680)) {
+                draft.defaultWidth = static_cast<uint32_t>(std::max(64, winW));
+            }
+            if (ImGui::DragInt("Default Height", &winH, 8.0f, 240, 4320)) {
+                draft.defaultHeight = static_cast<uint32_t>(std::max(64, winH));
+            }
+            int tickHz = static_cast<int>(draft.fixedTickHz);
+            if (ImGui::SliderInt("Fixed Tick Rate (Hz)", &tickHz, 15, 240)) {
+                draft.fixedTickHz = static_cast<uint32_t>(std::clamp(tickHz, 5, 240));
+            }
+
+            ImGui::EndTabItem();
+        }
+
+        if (ImGui::BeginTabItem("Rendering")) {
+            ImGui::Spacing();
+            RenderSettings& rs = draft.rendering;
+
+            ImGui::Checkbox("Post-Processing", &rs.postProcessingEnabled);
+
+            const char* aaItems[] = {"None", "FXAA"};
+            int aaIdx = (rs.antiAliasing == AntiAliasingMode::FXAA) ? 1 : 0;
+            if (ImGui::Combo("Anti-Aliasing", &aaIdx, aaItems, 2)) {
+                rs.antiAliasing = (aaIdx == 1) ? AntiAliasingMode::FXAA : AntiAliasingMode::None;
+            }
+
+            ImGui::Checkbox("MSAA", &rs.msaaEnabled);
+            if (rs.msaaEnabled) {
+                const char* msaaItems[] = {"2x", "4x", "8x"};
+                int msaaIdx = (rs.msaaSampleCount <= 2) ? 0 : (rs.msaaSampleCount <= 4 ? 1 : 2);
+                if (ImGui::Combo("MSAA Samples", &msaaIdx, msaaItems, 3)) {
+                    rs.msaaSampleCount = (msaaIdx == 0) ? 2 : (msaaIdx == 1 ? 4 : 8);
+                }
+            }
+
+            const char* ditherItems[] = {"None", "Temporal"};
+            int ditherIdx = (rs.dithering == DitheringMode::Temporal) ? 1 : 0;
+            if (ImGui::Combo("Dithering", &ditherIdx, ditherItems, 2)) {
+                rs.dithering = (ditherIdx == 1) ? DitheringMode::Temporal : DitheringMode::None;
+            }
+
+            const char* shadowItems[] = {"PCF", "VSM", "DPCF", "PCSS"};
+            int shadowIdx = static_cast<int>(rs.shadowType);
+            if (ImGui::Combo("Shadow Type", &shadowIdx, shadowItems, 4)) {
+                rs.shadowType = static_cast<ShadowTypeMode>(std::clamp(shadowIdx, 0, 3));
+            }
+
+            const char* tmItems[] = {"ACES", "AgX", "Filmic", "PBRNeutral", "Linear"};
+            int tmIdx = static_cast<int>(rs.toneMapper);
+            if (ImGui::Combo("Tone Mapper", &tmIdx, tmItems, 5)) {
+                rs.toneMapper = static_cast<ToneMapperMode>(std::clamp(tmIdx, 0, 4));
+            }
+
+            ImGui::Separator();
+            ImGui::Checkbox("Bloom", &rs.bloomEnabled);
+            if (rs.bloomEnabled) {
+                ImGui::SliderFloat("Bloom Strength", &rs.bloomStrength, 0.0f, 1.0f, "%.2f");
+            }
+
+            ImGui::Checkbox("Ambient Occlusion (SSAO)", &rs.ambientOcclusionEnabled);
+
+            ImGui::Separator();
+            ImGui::Checkbox("VSync", &rs.vsync);
+            int maxFps = static_cast<int>(rs.maxFps);
+            if (ImGui::DragInt("Max FPS (0 = auto)", &maxFps, 1.0f, 0, 1000)) {
+                rs.maxFps = static_cast<uint32_t>(std::max(0, maxFps));
+            }
+
+            ImGui::EndTabItem();
+        }
+        ImGui::EndTabBar();
+    }
+
+    ImGui::Separator();
+    if (ImGui::Button("Apply", ImVec2(100.0f, 0.0f))) {
+        actions.applyProjectManifest = true;
+        actions.updatedProjectManifest = draft;
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Save", ImVec2(100.0f, 0.0f))) {
+        actions.applyProjectManifest = true;
+        actions.saveProjectManifest = true;
+        actions.updatedProjectManifest = draft;
+        ImGui::CloseCurrentPopup();
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Close", ImVec2(100.0f, 0.0f))) {
+        ImGui::CloseCurrentPopup();
+    }
+
+    ImGui::EndPopup();
 }
 
 void EditorPanels::DrawViewportOverlay(

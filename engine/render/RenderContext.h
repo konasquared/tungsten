@@ -1,6 +1,7 @@
 #pragma once
 
 #include "engine/core/Math.h"
+#include "engine/core/ProjectManifest.h"
 
 #include <backend/DriverEnums.h>
 #include <utils/Entity.h>
@@ -39,6 +40,7 @@ struct RenderConfig {
     void* nativeWindow = nullptr;
     bool vsync = true;
     float refreshRate = 60.0f;
+    RenderSettings settings{};
 };
 
 class RenderContext {
@@ -65,6 +67,9 @@ public:
 
     void SetClearColor(const Vec4& rgba);
     Vec4 GetClearColor() const { return m_clearColor; }
+
+    void ApplyRenderSettings(const RenderSettings& settings);
+    const RenderSettings& GetRenderSettings() const { return m_renderSettings; }
 
     bool BeginFrame();
     void RenderMainView();
@@ -104,6 +109,8 @@ private:
     ViewportRect m_customViewport{};
     bool m_hasCustomViewport = false;
     Vec4 m_clearColor{0.05f, 0.07f, 0.11f, 1.0f};
+    RenderSettings m_renderSettings{};
+    float m_refreshRate = 60.0f;
     bool m_headless = false;
     bool m_initialized = false;
     bool m_frameBegun = false;

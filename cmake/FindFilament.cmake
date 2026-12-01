@@ -10,7 +10,6 @@ endif()
 
 set(FILAMENT_INCLUDE_DIRS
     "${FILAMENT_SDK_DIR}/include"
-    "${FILAMENT_SDK_DIR}/include/imgui"
 )
 if(NOT EXISTS "${FILAMENT_SDK_DIR}/include/bluevk/BlueVK.h" AND
    EXISTS "${CMAKE_SOURCE_DIR}/third_party/filament/libs/bluevk/include")
@@ -56,8 +55,6 @@ set(_filament_lib_names
     imageio-lite
     geometry
     mikktspace
-    filagui
-    imgui
     ibl
     ibl-lite
     camutils
@@ -83,6 +80,22 @@ if(NOT TARGET Filament::Filament)
     set_target_properties(Filament::Filament PROPERTIES
         INTERFACE_INCLUDE_DIRECTORIES "${FILAMENT_INCLUDE_DIRS}"
         INTERFACE_LINK_LIBRARIES "-Wl,--start-group;${_filament_resolved_libs};-Wl,--end-group;dl;pthread;m;z"
+    )
+endif()
+
+set(_filament_imgui_libs "")
+foreach(_lib_name IN ITEMS filagui imgui)
+    set(_candidate "${FILAMENT_LIB_DIR}/lib${_lib_name}.a")
+    if(EXISTS "${_candidate}")
+        list(APPEND _filament_imgui_libs "${_candidate}")
+    endif()
+endforeach()
+
+if(NOT TARGET Filament::ImGui)
+    add_library(Filament::ImGui INTERFACE IMPORTED)
+    set_target_properties(Filament::ImGui PROPERTIES
+        INTERFACE_INCLUDE_DIRECTORIES "${FILAMENT_SDK_DIR}/include/imgui"
+        INTERFACE_LINK_LIBRARIES "${_filament_imgui_libs};Filament::Filament"
     )
 endif()
 

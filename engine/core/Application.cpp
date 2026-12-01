@@ -110,6 +110,7 @@ bool ParseCommandLine(
                 return false;
             }
             outConfig.width = static_cast<uint32_t>(parsed);
+            outConfig.widthOverridden = true;
         } else if (arg == "--height") {
             const char* val = requireValue("--height");
             if (!val) {
@@ -121,6 +122,7 @@ bool ParseCommandLine(
                 return false;
             }
             outConfig.height = static_cast<uint32_t>(parsed);
+            outConfig.heightOverridden = true;
         } else if (arg == "--materials") {
             const char* val = requireValue("--materials");
             if (!val) {
@@ -153,8 +155,15 @@ bool ParseCommandLine(
                 return false;
             }
             outConfig.assetRoot = val;
+        } else if (arg == "--project") {
+            const char* val = requireValue("--project");
+            if (!val) {
+                return false;
+            }
+            outConfig.projectManifestPath = val;
         } else if (arg == "--no-vsync") {
             outConfig.vsync = false;
+            outConfig.vsyncOverridden = true;
         } else if (arg == "--max-fps") {
             const char* val = requireValue("--max-fps");
             if (!val) {
@@ -166,6 +175,7 @@ bool ParseCommandLine(
                 return false;
             }
             outConfig.maxFps = static_cast<uint32_t>(parsed);
+            outConfig.maxFpsOverridden = true;
         } else {
             outError = "Unknown argument: " + arg;
             return false;
@@ -176,7 +186,7 @@ bool ParseCommandLine(
 
 void PrintCommandLineUsage(const char* argv0) {
     std::cout
-        << "Usage: " << (argv0 ? argv0 : "tungsten-sandbox") << " [options]\n"
+        << "Usage: " << (argv0 ? argv0 : "runtime") << " [options]\n"
         << "  --backend <vulkan|opengl>     Select Filament backend (default: vulkan)\n"
         << "  --video-driver <auto|wayland|x11> Select SDL3 video driver (default: x11)\n"
         << "  --headless-frames <N>         Run N offscreen frames and exit 0\n"
@@ -184,6 +194,7 @@ void PrintCommandLineUsage(const char* argv0) {
         << "  --height <H>                  Viewport height in pixels (default: 720)\n"
         << "  --materials <matc|filamat>    Material pipeline mode (default: matc)\n"
         << "  --asset-root <dir>            Override assets directory path\n"
+        << "  --project <path>              Load a project manifest (res://, user://, or file path)\n"
         << "  --no-vsync                    Disable presentation sync\n"
         << "  --max-fps <N>                 Cap frame rate (0 = match display refresh when vsync is on)\n"
         << "  --help                        Print this help message\n";
@@ -260,6 +271,53 @@ bool Application::Initialize(const AppConfig& config) {
     m_vfs.Mount("user", "", 0, std::make_shared<PhysicalMount>(FindUserRoot()));
     TUNGSTEN_LOG_INFO("App", "Asset root: '{}'", assetRoot.string());
 
+    m_projectManifest = ProjectManifest{};
+    m_projectManifestPath = std::string(ProjectManifest::kDefaultVirtualPath);
+    if (!m_config.projectManifestPath.empty()) {
+        std::string resolvedManifest = m_config.projectManifestPath;
+        if (const auto normalized = NormalizeVirtualPath(m_config.projectManifestPath)) {
+            resolvedManifest = *normalized;
+        } else if (m_config.projectManifestPath.find(':') == std::string::npos) {
+            const std::string resCandidate = ProjectAssetPath(m_config.projectManifestPath);
+            if (m_vfs.Exists(resCandidate)) {
+                resolvedManifest = resCandidate;
+            }
+        }
+        std::string manifestErr;
+        if (!ProjectManifestSerializer::LoadFromFile(resolvedManifest, m_projectManifest, &m_vfs, &manifestErr)) {
+            TUNGSTEN_LOG_ERROR("App", "Failed to load project manifest '{}': {}", resolvedManifest, manifestErr);
+            Shutdown();
+            return false;
+        }
+        m_projectManifestPath = resolvedManifest;
+        TUNGSTEN_LOG_INFO("App", "Loaded project manifest '{}' ({})", m_projectManifestPath, m_projectManifest.name);
+    } else if (m_vfs.Exists(m_projectManifestPath)) {
+        std::string manifestErr;
+        if (ProjectManifestSerializer::LoadFromFile(m_projectManifestPath, m_projectManifest, &m_vfs, &manifestErr)) {
+            TUNGSTEN_LOG_INFO("App", "Loaded project manifest '{}' ({})", m_projectManifestPath, m_projectManifest.name);
+        } else {
+            TUNGSTEN_LOG_WARN("App", "Failed to parse default project manifest '{}': {}; using defaults",
+                              m_projectManifestPath, manifestErr);
+            m_projectManifest = ProjectManifest{};
+        }
+    }
+
+    if (m_config.useManifestWindowSize) {
+        if (!m_config.widthOverridden) {
+            m_config.width = m_projectManifest.defaultWidth;
+        }
+        if (!m_config.heightOverridden) {
+            m_config.height = m_projectManifest.defaultHeight;
+        }
+    }
+    if (!m_config.vsyncOverridden) {
+        m_config.vsync = m_projectManifest.rendering.vsync;
+    }
+    if (!m_config.maxFpsOverridden) {
+        m_config.maxFps = m_projectManifest.rendering.maxFps;
+    }
+    SetFixedTickRate(m_projectManifest.fixedTickHz);
+
     const bool headless = m_config.headlessFrames > 0;
     WindowConfig winCfg;
     winCfg.title = m_config.title;
@@ -281,6 +339,9 @@ bool Application::Initialize(const AppConfig& config) {
     renderCfg.nativeWindow = m_window.GetSDLWindow();
     renderCfg.vsync = m_config.vsync;
     renderCfg.refreshRate = headless ? 0.0f : m_window.GetDisplayRefreshRate();
+    renderCfg.settings = m_projectManifest.rendering;
+    renderCfg.settings.vsync = m_config.vsync;
+    renderCfg.settings.maxFps = m_config.maxFps;
     if (!m_render.Initialize(renderCfg)) {
         TUNGSTEN_LOG_ERROR("App", "RenderContext initialization failed");
         Shutdown();
@@ -313,16 +374,6 @@ bool Application::Initialize(const AppConfig& config) {
 
     if (!m_debugDraw.Initialize(m_render.GetEngine(), m_debugLineMaterial->material)) {
         TUNGSTEN_LOG_ERROR("App", "DebugDraw initialization failed");
-        Shutdown();
-        return false;
-    }
-
-    const uint32_t uiW = headless ? m_config.width : m_window.GetWidth();
-    const uint32_t uiH = headless ? m_config.height : m_window.GetHeight();
-    const float uiScale = headless ? 1.0f : m_window.GetContentScale();
-    if (!m_imgui.Initialize(m_render.GetEngine(), uiW, uiH, uiScale, uiScale,
-                            headless ? nullptr : &m_vfs, m_config.uiSettingsPath)) {
-        TUNGSTEN_LOG_ERROR("App", "ImGuiLayer initialization failed");
         Shutdown();
         return false;
     }
@@ -365,6 +416,30 @@ void Application::SetFixedTickRate(uint32_t hz) {
     m_accumulator.SetFixedDt(1.0 / static_cast<double>(m_fixedTickHz));
 }
 
+void Application::ApplyProjectManifest(const ProjectManifest& manifest) {
+    m_projectManifest = manifest;
+    m_projectManifest.defaultWidth = std::max(64u, m_projectManifest.defaultWidth);
+    m_projectManifest.defaultHeight = std::max(64u, m_projectManifest.defaultHeight);
+    m_projectManifest.fixedTickHz = std::clamp(m_projectManifest.fixedTickHz, 5u, 240u);
+    if (!m_projectManifest.entryScene.empty()) {
+        const std::string normalized = ProjectAssetPath(m_projectManifest.entryScene);
+        if (!normalized.empty()) {
+            m_projectManifest.entryScene = normalized;
+        }
+    }
+
+    SetFixedTickRate(m_projectManifest.fixedTickHz);
+    m_config.vsync = m_projectManifest.rendering.vsync;
+    m_config.maxFps = m_projectManifest.rendering.maxFps;
+    if (m_render.IsInitialized()) {
+        m_render.ApplyRenderSettings(m_projectManifest.rendering);
+    }
+}
+
+bool Application::SaveProjectManifest(std::string* outError) {
+    return ProjectManifestSerializer::SaveToFile(m_projectManifestPath, m_projectManifest, &m_vfs, outError);
+}
+
 int Application::Run() {
     if (!m_initialized) {
         return 1;
@@ -398,7 +473,7 @@ int Application::Run() {
         m_input.BeginFrame();
         if (!headless) {
             m_window.PollEvents([this](const SDL_Event& evt) {
-                m_imgui.ProcessSDLEvent(evt);
+                OnSDLEvent(evt);
                 m_input.ProcessEvent(evt);
             });
 
@@ -407,19 +482,17 @@ int Application::Run() {
                     m_window.GetSDLWindow(),
                     m_window.GetPixelWidth(),
                     m_window.GetPixelHeight());
-                const float scale = m_window.GetContentScale();
-                m_imgui.Resize(m_window.GetWidth(), m_window.GetHeight(), scale, scale);
+                OnWindowResized(m_window.GetWidth(), m_window.GetHeight(), m_window.GetContentScale());
                 m_window.ClearSwapChainRecreateFlag();
             } else if (m_window.WasResized()) {
                 m_render.Resize(m_window.GetPixelWidth(), m_window.GetPixelHeight());
-                const float scale = m_window.GetContentScale();
-                m_imgui.Resize(m_window.GetWidth(), m_window.GetHeight(), scale, scale);
+                OnWindowResized(m_window.GetWidth(), m_window.GetHeight(), m_window.GetContentScale());
             }
 
             if (m_input.IsMouseCaptured()) {
                 m_input.SetInputBlocked(false, false);
             } else {
-                m_input.SetInputBlocked(m_imgui.WantCaptureKeyboard(), m_imgui.WantCaptureMouse());
+                m_input.SetInputBlocked(WantsCaptureKeyboard(), WantsCaptureMouse());
             }
         }
         m_input.Update();
@@ -489,8 +562,7 @@ int Application::Run() {
         OnDrawDebug(m_debugDraw);
         m_debugDraw.Flush(m_render.GetScene());
 
-        m_imgui.Render(static_cast<float>(frameDt), [this]() { OnRenderUI(); });
-        OnPostUI();
+        OnRenderOverlay(static_cast<float>(frameDt));
 
         bool frameBegan = m_render.BeginFrame();
         if (!frameBegan && headless) {
@@ -504,8 +576,8 @@ int Application::Run() {
 
         if (frameBegan) {
             m_render.RenderMainView();
-            if (m_imgui.GetOverlayView()) {
-                m_render.RenderOverlayView(m_imgui.GetOverlayView());
+            if (filament::View* overlayView = GetOverlayView()) {
+                m_render.RenderOverlayView(overlayView);
             }
             m_render.EndFrame();
         }
@@ -548,7 +620,6 @@ void Application::Shutdown() {
     m_audio.Shutdown();
     m_physics.Shutdown();
     m_renderSystem.Shutdown(m_render.GetScene(), &m_gltf);
-    m_imgui.Shutdown();
     m_debugDraw.Shutdown(m_render.GetScene());
     m_env.Shutdown(m_render.GetScene());
     m_world.Clear();

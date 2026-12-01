@@ -98,20 +98,11 @@ bool RenderContext::Initialize(const RenderConfig& config) {
     m_scene = m_engine->createScene();
     m_view = m_engine->createView();
 
-    filament::ACESToneMapper toneMapper;
-    m_colorGrading = filament::ColorGrading::Builder()
-                         .toneMapper(&toneMapper)
-                         .build(*m_engine);
-
     m_cameraEntity = utils::EntityManager::get().create();
     m_camera = m_engine->createCamera(m_cameraEntity);
 
     m_view->setScene(m_scene);
     m_view->setCamera(m_camera);
-    m_view->setColorGrading(m_colorGrading);
-    m_view->setAntiAliasing(filament::View::AntiAliasing::FXAA);
-    m_view->setDithering(filament::View::Dithering::TEMPORAL);
-    m_view->setShadowType(filament::View::ShadowType::PCF);
     m_view->setViewport({0, 0, m_width, m_height});
 
     SetClearColor(Vec4{0.05f, 0.07f, 0.11f, 1.0f});
@@ -120,13 +111,12 @@ bool RenderContext::Initialize(const RenderConfig& config) {
     m_camera->setProjection(60.0, aspect, 0.1, 500.0, filament::Camera::Fov::VERTICAL);
     m_camera->setExposure(16.0f, 1.0f / 125.0f, 100.0f);
 
-    filament::Renderer::DisplayInfo displayInfo{};
-    displayInfo.refreshRate = (m_headless || !config.vsync) ? 0.0f : std::max(30.0f, config.refreshRate);
-    m_renderer->setDisplayInfo(displayInfo);
-
-    filament::Renderer::FrameRateOptions opts{};
-    opts.interval = (m_headless || !config.vsync) ? 0 : 1;
-    m_renderer->setFrameRateOptions(opts);
+    m_refreshRate = config.refreshRate;
+    RenderSettings effectiveSettings = config.settings;
+    if (!config.vsync) {
+        effectiveSettings.vsync = false;
+    }
+    ApplyRenderSettings(effectiveSettings);
 
     m_initialized = true;
     TUNGSTEN_LOG_INFO("Render", "Initialized Filament ({}, {}x{}, headless={})",
@@ -260,6 +250,108 @@ void RenderContext::SetClearColor(const Vec4& rgba) {
     clearOptions.clear = true;
     clearOptions.discard = true;
     m_renderer->setClearOptions(clearOptions);
+}
+
+void RenderContext::ApplyRenderSettings(const RenderSettings& settings) {
+    const bool toneMapperChanged = !m_colorGrading || (m_renderSettings.toneMapper != settings.toneMapper);
+    m_renderSettings = settings;
+    m_renderSettings.bloomStrength = std::clamp(m_renderSettings.bloomStrength, 0.0f, 1.0f);
+    if (m_renderSettings.msaaSampleCount <= 1) {
+        m_renderSettings.msaaSampleCount = 1;
+    } else if (m_renderSettings.msaaSampleCount <= 2) {
+        m_renderSettings.msaaSampleCount = 2;
+    } else if (m_renderSettings.msaaSampleCount <= 4) {
+        m_renderSettings.msaaSampleCount = 4;
+    } else {
+        m_renderSettings.msaaSampleCount = 8;
+    }
+
+    if (m_engine && m_view) {
+        if (toneMapperChanged) {
+            filament::ColorGrading* nextColorGrading = nullptr;
+            switch (m_renderSettings.toneMapper) {
+            case ToneMapperMode::ACES: {
+                filament::ACESToneMapper tm;
+                nextColorGrading = filament::ColorGrading::Builder().toneMapper(&tm).build(*m_engine);
+                break;
+            }
+            case ToneMapperMode::AgX: {
+                filament::AgxToneMapper tm;
+                nextColorGrading = filament::ColorGrading::Builder().toneMapper(&tm).build(*m_engine);
+                break;
+            }
+            case ToneMapperMode::Filmic: {
+                filament::FilmicToneMapper tm;
+                nextColorGrading = filament::ColorGrading::Builder().toneMapper(&tm).build(*m_engine);
+                break;
+            }
+            case ToneMapperMode::PBRNeutral: {
+                filament::PBRNeutralToneMapper tm;
+                nextColorGrading = filament::ColorGrading::Builder().toneMapper(&tm).build(*m_engine);
+                break;
+            }
+            case ToneMapperMode::Linear: {
+                filament::LinearToneMapper tm;
+                nextColorGrading = filament::ColorGrading::Builder().toneMapper(&tm).build(*m_engine);
+                break;
+            }
+            }
+
+            if (nextColorGrading) {
+                m_view->setColorGrading(nextColorGrading);
+                if (m_colorGrading) {
+                    m_engine->destroy(m_colorGrading);
+                }
+                m_colorGrading = nextColorGrading;
+            }
+        }
+
+        m_view->setPostProcessingEnabled(m_renderSettings.postProcessingEnabled);
+
+        m_view->setAntiAliasing(
+            m_renderSettings.antiAliasing == AntiAliasingMode::FXAA
+                ? filament::View::AntiAliasing::FXAA
+                : filament::View::AntiAliasing::NONE);
+
+        filament::View::MultiSampleAntiAliasingOptions msaa{};
+        msaa.enabled = m_renderSettings.msaaEnabled;
+        msaa.sampleCount = m_renderSettings.msaaSampleCount;
+        m_view->setMultiSampleAntiAliasingOptions(msaa);
+
+        m_view->setDithering(
+            m_renderSettings.dithering == DitheringMode::Temporal
+                ? filament::View::Dithering::TEMPORAL
+                : filament::View::Dithering::NONE);
+
+        filament::View::ShadowType shadowType = filament::View::ShadowType::PCF;
+        switch (m_renderSettings.shadowType) {
+        case ShadowTypeMode::PCF:  shadowType = filament::View::ShadowType::PCF; break;
+        case ShadowTypeMode::VSM:  shadowType = filament::View::ShadowType::VSM; break;
+        case ShadowTypeMode::DPCF: shadowType = filament::View::ShadowType::DPCF; break;
+        case ShadowTypeMode::PCSS: shadowType = filament::View::ShadowType::PCSS; break;
+        }
+        m_view->setShadowType(shadowType);
+
+        filament::View::BloomOptions bloom{};
+        bloom.enabled = m_renderSettings.bloomEnabled;
+        bloom.strength = m_renderSettings.bloomStrength;
+        m_view->setBloomOptions(bloom);
+
+        filament::View::AmbientOcclusionOptions ao{};
+        ao.enabled = m_renderSettings.ambientOcclusionEnabled;
+        m_view->setAmbientOcclusionOptions(ao);
+    }
+
+    if (m_renderer) {
+        filament::Renderer::DisplayInfo displayInfo{};
+        displayInfo.refreshRate =
+            (m_headless || !m_renderSettings.vsync) ? 0.0f : std::max(30.0f, m_refreshRate);
+        m_renderer->setDisplayInfo(displayInfo);
+
+        filament::Renderer::FrameRateOptions opts{};
+        opts.interval = (m_headless || !m_renderSettings.vsync) ? 0 : 1;
+        m_renderer->setFrameRateOptions(opts);
+    }
 }
 
 bool RenderContext::BeginFrame() {

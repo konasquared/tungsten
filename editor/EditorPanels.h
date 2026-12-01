@@ -3,6 +3,7 @@
 #include "editor/EditorDockLayout.h"
 #include "editor/EditorSession.h"
 #include "editor/EditorState.h"
+#include "engine/core/ProjectManifest.h"
 #include "engine/core/Time.h"
 #include "engine/core/Types.h"
 
@@ -33,6 +34,9 @@ struct EditorPanelContext {
     GizmoOperation* gizmoOp = nullptr;
     GizmoSpace* gizmoSpace = nullptr;
 
+    const ProjectManifest* projectManifest = nullptr;
+    std::string projectManifestPath;
+
     std::deque<EditorLogEntry>* logEntries = nullptr;
     std::string statusBanner;
     bool statusIsError = false;
@@ -58,6 +62,15 @@ struct EditorPanelState {
     bool fileModalUseUserRoot = false;
     char fileModalNameBuf[256] = "untitled.scene.json";
 
+    // Project Settings modal
+    bool showProjectSettingsModal = false;
+    ProjectManifest projectSettingsDraft{};
+    char projectNameBuf[128]{};
+    char projectVersionBuf[64]{};
+    char projectAuthorBuf[128]{};
+    char projectDescBuf[256]{};
+    char projectEntrySceneBuf[256]{};
+
     // Cached Euler degrees for smooth Inspector dragging
     Entity cachedEulerEntity = NullEntity;
     Quat cachedEulerQuat = QuatIdentity();
@@ -69,7 +82,12 @@ struct EditorUIActions {
     bool requestOpenDialog = false;
     bool requestSaveScene = false;
     bool requestSaveAsDialog = false;
+    bool requestProjectSettingsDialog = false;
     bool requestQuit = false;
+
+    bool applyProjectManifest = false;
+    bool saveProjectManifest = false;
+    ProjectManifest updatedProjectManifest{};
 
     std::string openScenePath;
     std::string saveScenePath;
@@ -120,6 +138,11 @@ public:
         EditorUIActions& actions);
 
     static void DrawFileDialogModal(
+        EditorPanelContext& ctx,
+        EditorPanelState& state,
+        EditorUIActions& actions);
+
+    static void DrawProjectSettingsModal(
         EditorPanelContext& ctx,
         EditorPanelState& state,
         EditorUIActions& actions);

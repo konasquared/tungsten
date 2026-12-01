@@ -31,7 +31,7 @@ add_custom_target(tungsten_materials ALL
 )
 
 add_subdirectory(engine)
-add_subdirectory(sandbox)
+add_subdirectory(runtime)
 add_subdirectory(editor)
 
 enable_testing()

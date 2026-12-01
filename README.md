@@ -58,31 +58,33 @@ cmake -S . -B build -G Ninja \
   -DCMAKE_CXX_COMPILER=clang++ \
   -DCMAKE_BUILD_TYPE=RelWithDebInfo
 
-# Build just the editor
-cmake --build build --target tungsten-editor
+# Build just the editor or runtime
+cmake --build build --target editor
+cmake --build build --target runtime
 
-# Or build everything (editor, sandbox, and tests)
+# Or build everything (editor, runtime, and tests)
 cmake --build build
 ```
 
 ### 4. Run
 
-Run the editor from the repository root:
+Run the editor or standalone runtime from the repository root:
 
 ```bash
-./build/editor/tungsten-editor
+./build/editor/editor
+./build/runtime/runtime
 ```
 
 You can also open a specific scene file on startup:
 
 ```bash
-./build/editor/tungsten-editor --scene assets/scenes/<scene>.json
+./build/editor/editor --scene assets/scenes/<scene>.json
+./build/runtime/runtime --scene assets/scenes/<scene>.json
 ```
 
-To run the sandbox demo or unit tests:
+To run the unit and headless integration tests:
 
 ```bash
-./build/sandbox/tungsten-sandbox
 ctest --test-dir build --output-on-failure
 ```
 
@@ -92,9 +94,9 @@ ctest --test-dir build --output-on-failure
 tungsten/
 ├── assets/     # Materials (.mat), IBLs, glTF models, audio, and scenes
 ├── cmake/      # Toolchain, Filament discovery, dependencies, material compilation
-├── editor/     # tungsten-editor (docking layout, panels, gizmos, play/edit session)
+├── editor/     # editor target (ImGui docking layout, panels, gizmos, play/edit session)
 ├── engine/     # tungsten-core static library (core, platform, ecs, render, physics, audio)
-├── sandbox/    # tungsten-sandbox testbed executable
+├── runtime/    # runtime target (standalone engine runtime, no editor/GUI dependencies)
 ├── scripts/    # Helper scripts (e.g. build_filament.sh)
 ├── tests/      # CTest unit and headless integration tests
 └── tools/      # Asset generation utilities
