@@ -33,6 +33,18 @@ enum class ToneMapperMode : uint8_t {
     Linear
 };
 
+enum class AmbientOcclusionMethod : uint8_t {
+    SAO = 0,
+    GTAO
+};
+
+enum class AmbientOcclusionQuality : uint8_t {
+    Low = 0,
+    Medium,
+    High,
+    Ultra
+};
+
 struct RenderSettings {
     AntiAliasingMode antiAliasing = AntiAliasingMode::FXAA;
     bool msaaEnabled = false;
@@ -44,6 +56,8 @@ struct RenderSettings {
     bool bloomEnabled = false;
     float bloomStrength = 0.10f;
     bool ambientOcclusionEnabled = false;
+    AmbientOcclusionMethod ambientOcclusionMethod = AmbientOcclusionMethod::SAO;
+    AmbientOcclusionQuality ambientOcclusionQuality = AmbientOcclusionQuality::Medium;
     bool vsync = true;
     uint32_t maxFps = 0;
 
@@ -81,6 +95,12 @@ ShadowTypeMode StringToShadowTypeMode(std::string_view value);
 
 const char* ToneMapperModeToString(ToneMapperMode mode);
 ToneMapperMode StringToToneMapperMode(std::string_view value);
+
+const char* AmbientOcclusionMethodToString(AmbientOcclusionMethod method);
+AmbientOcclusionMethod StringToAmbientOcclusionMethod(std::string_view value);
+
+const char* AmbientOcclusionQualityToString(AmbientOcclusionQuality quality);
+AmbientOcclusionQuality StringToAmbientOcclusionQuality(std::string_view value);
 
 class ProjectManifestSerializer {
 public:

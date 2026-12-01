@@ -185,7 +185,7 @@ private:
             m_cameraController.SetMode(CameraMode::ThirdPersonFollow);
             m_cameraController.SetTargetEntity(m_playerEntity);
             m_cameraController.SetFollowDistance(6.5f);
-            m_cameraController.SetFollowOffsets(1.35f, 0.35f);
+            m_cameraController.SetFollowOffsets(0.35f, 0.0f);
         } else {
             const auto& cc = m_world.GetComponent<CameraComponent>(m_cameraEntity);
             m_cameraController.SetMode(cc.mode);

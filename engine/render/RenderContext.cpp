@@ -339,6 +339,44 @@ void RenderContext::ApplyRenderSettings(const RenderSettings& settings) {
 
         filament::View::AmbientOcclusionOptions ao{};
         ao.enabled = m_renderSettings.ambientOcclusionEnabled;
+        ao.aoType = (m_renderSettings.ambientOcclusionMethod == AmbientOcclusionMethod::GTAO)
+            ? filament::View::AmbientOcclusionOptions::AmbientOcclusionType::GTAO
+            : filament::View::AmbientOcclusionOptions::AmbientOcclusionType::SAO;
+        // Mitigate grazing-angle SAO self-occlusion and 2-pixel strided blur striping on flat surfaces.
+        ao.bias = 0.008f;
+        ao.minHorizonAngleRad = 0.2f;
+        ao.lowPassFilter = filament::QualityLevel::HIGH;
+        ao.bilateralThreshold = 0.20f;
+        switch (m_renderSettings.ambientOcclusionQuality) {
+        case AmbientOcclusionQuality::Low:
+            ao.quality = filament::QualityLevel::LOW;
+            ao.resolution = 0.5f;
+            ao.upsampling = filament::QualityLevel::LOW;
+            ao.gtao.sampleSliceCount = 2;
+            ao.gtao.sampleStepsPerSlice = 2;
+            break;
+        case AmbientOcclusionQuality::Medium:
+            ao.quality = filament::QualityLevel::MEDIUM;
+            ao.resolution = 0.5f;
+            ao.upsampling = filament::QualityLevel::HIGH;
+            ao.gtao.sampleSliceCount = 4;
+            ao.gtao.sampleStepsPerSlice = 3;
+            break;
+        case AmbientOcclusionQuality::High:
+            ao.quality = filament::QualityLevel::HIGH;
+            ao.resolution = 1.0f;
+            ao.upsampling = filament::QualityLevel::LOW;
+            ao.gtao.sampleSliceCount = 6;
+            ao.gtao.sampleStepsPerSlice = 4;
+            break;
+        case AmbientOcclusionQuality::Ultra:
+            ao.quality = filament::QualityLevel::ULTRA;
+            ao.resolution = 1.0f;
+            ao.upsampling = filament::QualityLevel::HIGH;
+            ao.gtao.sampleSliceCount = 8;
+            ao.gtao.sampleStepsPerSlice = 6;
+            break;
+        }
         m_view->setAmbientOcclusionOptions(ao);
     }
 

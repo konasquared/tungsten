@@ -1,39 +1,69 @@
 {
   "entities": [
     {
-      "id": 1,
-      "light": {
+      "gltf": {
         "castShadows": true,
-        "color": [
-          1.0,
-          1.0,
-          1.0
-        ],
-        "falloffRadius": 12.0,
-        "innerConeRad": 0.4000000059604645,
-        "intensity": 100000.0,
-        "outerConeRad": 0.699999988079071,
-        "type": "Directional"
+        "path": "res://models/beacon_monument.glb",
+        "receiveShadows": true,
+        "visible": true
       },
-      "name": "Sun",
+      "id": 1,
+      "name": "Beacon East",
       "parentId": 0,
       "transform": {
         "interpolate": true,
         "position": [
+          4.0,
           0.0,
-          12.0,
+          -4.5
+        ],
+        "rotation": [
+          1.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          0.44999998807907104,
+          0.44999998807907104,
+          0.44999998807907104
+        ]
+      }
+    },
+    {
+      "id": 2,
+      "light": {
+        "castShadows": true,
+        "color": [
+          0.15984909236431122,
+          0.8277363181114197,
+          0.996268630027771
+        ],
+        "falloffRadius": 16.0,
+        "innerConeRad": 0.4000000059604645,
+        "intensity": 4298364.0,
+        "outerConeRad": 0.699999988079071,
+        "type": "Point"
+      },
+      "name": "Light",
+      "parentId": 1,
+      "transform": {
+        "interpolate": true,
+        "position": [
+          0.0,
+          3.7289254665374756,
           0.0
         ],
         "rotation": [
-          0.70207279920578,
-          0.6005390286445618,
-          0.29080817103385925,
-          -0.24875153601169586
+          1.0,
+          0.0,
+          0.0,
+          0.0
         ],
         "scale": [
-          0.9999999403953552,
           1.0,
-          0.9999999403953552
+          1.0,
+          1.0
         ]
       }
     },
@@ -54,7 +84,7 @@
         "radius": 0.5,
         "shape": "Box"
       },
-      "id": 2,
+      "id": 3,
       "mesh": {
         "baseColor": [
           0.11567163467407227,
@@ -149,15 +179,15 @@
         "nearPlane": 0.10000000149011612,
         "primary": true
       },
-      "id": 3,
+      "id": 4,
       "name": "MainCamera",
       "parentId": 0,
       "transform": {
         "interpolate": true,
         "position": [
           0.0,
-          4.0,
-          10.0
+          2.6956069469451904,
+          4.395941734313965
         ],
         "rotation": [
           1.0,
@@ -204,7 +234,7 @@
         "radius": 0.5,
         "shape": "Capsule"
       },
-      "id": 4,
+      "id": 5,
       "name": "Player",
       "parentId": 0,
       "script": {
@@ -233,10 +263,10 @@
     },
     {
       "animation": {
+        "blendSeconds": 0.18000000715255737,
         "clip": "Idle",
         "loop": true,
-        "speed": 1.0,
-        "blendSeconds": 0.18
+        "speed": 1.0
       },
       "gltf": {
         "castShadows": true,
@@ -244,9 +274,9 @@
         "receiveShadows": true,
         "visible": true
       },
-      "id": 5,
+      "id": 6,
       "name": "Character",
-      "parentId": 4,
+      "parentId": 5,
       "transform": {
         "interpolate": true,
         "position": [
@@ -255,10 +285,10 @@
           -0.004999999888241291
         ],
         "rotation": [
-          0.5,
-          -0.5,
-          -0.5,
-          0.5
+          4.371138828673793e-08,
+          0.0,
+          1.0,
+          0.0
         ],
         "scale": [
           2.0,
@@ -268,7 +298,7 @@
       }
     },
     {
-      "id": 6,
+      "id": 7,
       "light": {
         "castShadows": true,
         "color": [
@@ -305,7 +335,7 @@
       }
     },
     {
-      "id": 7,
+      "id": 8,
       "light": {
         "castShadows": true,
         "color": [
@@ -342,25 +372,138 @@
       }
     },
     {
-      "id": 8,
+      "gltf": {
+        "castShadows": true,
+        "path": "res://models/beacon_monument.glb",
+        "receiveShadows": true,
+        "visible": true
+      },
+      "id": 9,
       "name": "Beacon West",
       "parentId": 0,
-      "gltf": {"path": "res://models/beacon_monument.glb"},
-      "transform": {"position": [-4.0, 0.0, -4.5], "scale": [0.45, 0.45, 0.45]}
-    },
-    {
-      "id": 9,
-      "name": "Beacon North",
-      "parentId": 0,
-      "gltf": {"path": "res://models/beacon_monument.glb"},
-      "transform": {"position": [0.0, 0.0, -8.0], "scale": [0.45, 0.45, 0.45]}
+      "transform": {
+        "interpolate": true,
+        "position": [
+          -4.0,
+          0.0,
+          -4.5
+        ],
+        "rotation": [
+          1.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          0.44999998807907104,
+          0.44999998807907104,
+          0.44999998807907104
+        ]
+      }
     },
     {
       "id": 10,
-      "name": "Beacon East",
+      "light": {
+        "castShadows": true,
+        "color": [
+          0.15984909236431122,
+          0.8277363181114197,
+          0.996268630027771
+        ],
+        "falloffRadius": 16.0,
+        "innerConeRad": 0.4000000059604645,
+        "intensity": 4298364.0,
+        "outerConeRad": 0.699999988079071,
+        "type": "Point"
+      },
+      "name": "Light Copy",
+      "parentId": 9,
+      "transform": {
+        "interpolate": true,
+        "position": [
+          0.0,
+          3.7289254665374756,
+          0.0
+        ],
+        "rotation": [
+          1.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      }
+    },
+    {
+      "gltf": {
+        "castShadows": true,
+        "path": "res://models/beacon_monument.glb",
+        "receiveShadows": true,
+        "visible": true
+      },
+      "id": 11,
+      "name": "Beacon North",
       "parentId": 0,
-      "gltf": {"path": "res://models/beacon_monument.glb"},
-      "transform": {"position": [4.0, 0.0, -4.5], "scale": [0.45, 0.45, 0.45]}
+      "transform": {
+        "interpolate": true,
+        "position": [
+          0.0,
+          0.0,
+          -8.0
+        ],
+        "rotation": [
+          1.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          0.44999998807907104,
+          0.44999998807907104,
+          0.44999998807907104
+        ]
+      }
+    },
+    {
+      "id": 12,
+      "light": {
+        "castShadows": true,
+        "color": [
+          0.15984909236431122,
+          0.8277363181114197,
+          0.996268630027771
+        ],
+        "falloffRadius": 16.0,
+        "innerConeRad": 0.4000000059604645,
+        "intensity": 4298364.0,
+        "outerConeRad": 0.699999988079071,
+        "type": "Point"
+      },
+      "name": "Light Copy Copy",
+      "parentId": 11,
+      "transform": {
+        "interpolate": true,
+        "position": [
+          0.0,
+          3.7289254665374756,
+          0.0
+        ],
+        "rotation": [
+          1.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      }
     }
   ],
   "scene": {

@@ -1,37 +1,39 @@
 {
-  "schemaVersion": 1,
   "project": {
-    "name": "Tungsten Playground",
-    "version": "0.1.0",
     "author": "",
     "description": "Default Tungsten 3D project",
-    "entryScene": "res://scenes/default_playground.scene.json"
-  },
-  "window": {
-    "width": 1920,
-    "height": 1080
-  },
-  "simulation": {
-    "fixedTickHz": 60
+    "entryScene": "res://scenes/playertest.scene.json",
+    "name": "Tungsten Playground",
+    "version": "0.1.0"
   },
   "rendering": {
-    "antiAliasing": "",
+    "ambientOcclusion": {
+      "enabled": true,
+      "method": "GTAO",
+      "quality": "Ultra"
+    },
+    "antiAliasing": "None",
+    "bloom": {
+      "enabled": true,
+      "strength": 1.0
+    },
+    "dithering": "Temporal",
+    "maxFps": 0,
     "msaa": {
       "enabled": true,
       "sampleCount": 4
     },
-    "dithering": "Temporal",
-    "shadowType": "PCF",
-    "toneMapper": "PBRNeutral",
     "postProcessing": true,
-    "bloom": {
-      "enabled": true,
-      "strength": 0.5
-    },
-    "ambientOcclusion": {
-      "enabled": true
-    },
-    "vsync": true,
-    "maxFps": 0
+    "shadowType": "PCF",
+    "toneMapper": "Filmic",
+    "vsync": true
+  },
+  "schemaVersion": 1,
+  "simulation": {
+    "fixedTickHz": 60
+  },
+  "window": {
+    "height": 1080,
+    "width": 1920
   }
 }

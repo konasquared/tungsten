@@ -127,6 +127,38 @@ ToneMapperMode StringToToneMapperMode(std::string_view value) {
     return ToneMapperMode::ACES;
 }
 
+const char* AmbientOcclusionMethodToString(AmbientOcclusionMethod method) {
+    switch (method) {
+    case AmbientOcclusionMethod::SAO:  return "SAO";
+    case AmbientOcclusionMethod::GTAO: return "GTAO";
+    }
+    return "SAO";
+}
+
+AmbientOcclusionMethod StringToAmbientOcclusionMethod(std::string_view value) {
+    const std::string lower = ToLowerAscii(value);
+    if (lower == "gtao") return AmbientOcclusionMethod::GTAO;
+    return AmbientOcclusionMethod::SAO;
+}
+
+const char* AmbientOcclusionQualityToString(AmbientOcclusionQuality quality) {
+    switch (quality) {
+    case AmbientOcclusionQuality::Low:    return "Low";
+    case AmbientOcclusionQuality::Medium: return "Medium";
+    case AmbientOcclusionQuality::High:   return "High";
+    case AmbientOcclusionQuality::Ultra:  return "Ultra";
+    }
+    return "Medium";
+}
+
+AmbientOcclusionQuality StringToAmbientOcclusionQuality(std::string_view value) {
+    const std::string lower = ToLowerAscii(value);
+    if (lower == "low") return AmbientOcclusionQuality::Low;
+    if (lower == "high") return AmbientOcclusionQuality::High;
+    if (lower == "ultra") return AmbientOcclusionQuality::Ultra;
+    return AmbientOcclusionQuality::Medium;
+}
+
 std::string ProjectManifestSerializer::SerializeToString(const ProjectManifest& manifest) {
     ProjectManifest clean = manifest;
     SanitizeManifest(clean);
@@ -166,7 +198,9 @@ std::string ProjectManifestSerializer::SerializeToString(const ProjectManifest& 
         {"strength", clean.rendering.bloomStrength}
     };
     renderJson["ambientOcclusion"] = {
-        {"enabled", clean.rendering.ambientOcclusionEnabled}
+        {"enabled", clean.rendering.ambientOcclusionEnabled},
+        {"method", AmbientOcclusionMethodToString(clean.rendering.ambientOcclusionMethod)},
+        {"quality", AmbientOcclusionQualityToString(clean.rendering.ambientOcclusionQuality)}
     };
     renderJson["vsync"] = clean.rendering.vsync;
     renderJson["maxFps"] = clean.rendering.maxFps;
@@ -254,6 +288,14 @@ bool ProjectManifestSerializer::DeserializeFromString(
                 const json& aoj = rj["ambientOcclusion"];
                 parsed.rendering.ambientOcclusionEnabled =
                     aoj.value("enabled", parsed.rendering.ambientOcclusionEnabled);
+                if (aoj.contains("method") && aoj["method"].is_string()) {
+                    parsed.rendering.ambientOcclusionMethod =
+                        StringToAmbientOcclusionMethod(aoj["method"].get<std::string>());
+                }
+                if (aoj.contains("quality") && aoj["quality"].is_string()) {
+                    parsed.rendering.ambientOcclusionQuality =
+                        StringToAmbientOcclusionQuality(aoj["quality"].get<std::string>());
+                }
             }
             parsed.rendering.vsync = rj.value("vsync", parsed.rendering.vsync);
             parsed.rendering.maxFps = rj.value("maxFps", parsed.rendering.maxFps);

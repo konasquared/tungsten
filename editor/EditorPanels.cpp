@@ -1501,6 +1501,21 @@ void EditorPanels::DrawProjectSettingsModal(
             }
 
             ImGui::Checkbox("Ambient Occlusion (SSAO)", &rs.ambientOcclusionEnabled);
+            if (rs.ambientOcclusionEnabled) {
+                const char* aoMethodItems[] = {"SAO", "GTAO"};
+                int aoMethodIdx = (rs.ambientOcclusionMethod == AmbientOcclusionMethod::GTAO) ? 1 : 0;
+                if (ImGui::Combo("AO Method", &aoMethodIdx, aoMethodItems, 2)) {
+                    rs.ambientOcclusionMethod = (aoMethodIdx == 1)
+                        ? AmbientOcclusionMethod::GTAO
+                        : AmbientOcclusionMethod::SAO;
+                }
+
+                const char* aoQualityItems[] = {"Low", "Medium", "High", "Ultra"};
+                int aoQualityIdx = static_cast<int>(rs.ambientOcclusionQuality);
+                if (ImGui::Combo("AO Quality", &aoQualityIdx, aoQualityItems, 4)) {
+                    rs.ambientOcclusionQuality = static_cast<AmbientOcclusionQuality>(std::clamp(aoQualityIdx, 0, 3));
+                }
+            }
 
             ImGui::Separator();
             ImGui::Checkbox("VSync", &rs.vsync);

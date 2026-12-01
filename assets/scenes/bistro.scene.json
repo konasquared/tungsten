@@ -1,0 +1,526 @@
+{
+  "entities": [
+    {
+      "gltf": {
+        "castShadows": true,
+        "path": "res://models/beacon_monument.glb",
+        "receiveShadows": true,
+        "visible": true
+      },
+      "id": 1,
+      "name": "Beacon East",
+      "parentId": 0,
+      "transform": {
+        "interpolate": true,
+        "position": [
+          4.0,
+          0.0,
+          -4.5
+        ],
+        "rotation": [
+          1.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          0.44999998807907104,
+          0.44999998807907104,
+          0.44999998807907104
+        ]
+      }
+    },
+    {
+      "id": 2,
+      "light": {
+        "castShadows": true,
+        "color": [
+          0.15984909236431122,
+          0.8277363181114197,
+          0.996268630027771
+        ],
+        "falloffRadius": 16.0,
+        "innerConeRad": 0.4000000059604645,
+        "intensity": 4298364.0,
+        "outerConeRad": 0.699999988079071,
+        "type": "Point"
+      },
+      "name": "Light",
+      "parentId": 1,
+      "transform": {
+        "interpolate": true,
+        "position": [
+          0.0,
+          3.7289254665374756,
+          0.0
+        ],
+        "rotation": [
+          1.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      }
+    },
+    {
+      "collider": {
+        "halfExtents": [
+          16.0,
+          0.5,
+          16.0
+        ],
+        "halfHeight": 0.5,
+        "isTrigger": false,
+        "offset": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "radius": 0.5,
+        "shape": "Box"
+      },
+      "id": 3,
+      "mesh": {
+        "baseColor": [
+          0.11567163467407227,
+          0.11567163467407227,
+          0.11567163467407227,
+          1.0
+        ],
+        "castShadows": false,
+        "emissive": [
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "materialKey": "StandardPBR",
+        "materialPath": "res://materials/standard_pbr.mat",
+        "meshKey": "UnitBox",
+        "metallic": 0.0,
+        "primitive": {
+          "depth": 10.0,
+          "halfExtents": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "halfHeight": 0.5,
+          "radius": 0.5,
+          "rings": 16,
+          "sectors": 24,
+          "type": "Box",
+          "uvTiling": 1.0,
+          "width": 10.0
+        },
+        "receiveShadows": true,
+        "reflectance": 0.5,
+        "roughness": 0.8500000238418579,
+        "visible": true
+      },
+      "name": "Floor",
+      "parentId": 0,
+      "rigidBody": {
+        "angularDamping": 0.05000000074505806,
+        "angularVelocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "friction": 0.5,
+        "gravityFactor": 1.0,
+        "linearDamping": 0.05000000074505806,
+        "linearVelocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "lockRotationX": false,
+        "lockRotationY": false,
+        "lockRotationZ": false,
+        "mass": 1.0,
+        "restitution": 0.20000000298023224,
+        "type": "Static"
+      },
+      "transform": {
+        "interpolate": true,
+        "position": [
+          0.0,
+          -0.5,
+          0.0
+        ],
+        "rotation": [
+          1.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          16.0,
+          0.5,
+          16.0
+        ]
+      }
+    },
+    {
+      "audioListener": {
+        "active": true,
+        "masterGain": 1.0
+      },
+      "camera": {
+        "farPlane": 500.0,
+        "fovYDeg": 60.0,
+        "mode": "ThirdPersonFollow",
+        "nearPlane": 0.10000000149011612,
+        "primary": true
+      },
+      "id": 4,
+      "name": "MainCamera",
+      "parentId": 0,
+      "transform": {
+        "interpolate": true,
+        "position": [
+          0.0,
+          2.6956069469451904,
+          4.395941734313965
+        ],
+        "rotation": [
+          1.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      }
+    },
+    {
+      "characterController": {
+        "height": 1.7999999523162842,
+        "jumpSpeed": 6.5,
+        "mass": 75.0,
+        "maxSlopeDeg": 45.0,
+        "moveSpeed": 6.0,
+        "radius": 0.3499999940395355,
+        "sprintMultiplier": 1.600000023841858,
+        "stepUpHeight": 0.4000000059604645,
+        "velocity": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      "collider": {
+        "halfExtents": [
+          0.5,
+          0.5,
+          0.5
+        ],
+        "halfHeight": 0.5,
+        "isTrigger": false,
+        "offset": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "radius": 0.5,
+        "shape": "Capsule"
+      },
+      "id": 5,
+      "name": "Player",
+      "parentId": 0,
+      "script": {
+        "enabled": true,
+        "path": "res://scripts/beacon_run.luau"
+      },
+      "transform": {
+        "interpolate": true,
+        "position": [
+          0.0,
+          0.9169999957084656,
+          0.0
+        ],
+        "rotation": [
+          1.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      }
+    },
+    {
+      "animation": {
+        "blendSeconds": 0.18000000715255737,
+        "clip": "Idle",
+        "loop": true,
+        "speed": 1.0
+      },
+      "gltf": {
+        "castShadows": true,
+        "path": "res://models/character.glb",
+        "receiveShadows": true,
+        "visible": true
+      },
+      "id": 6,
+      "name": "Character",
+      "parentId": 5,
+      "transform": {
+        "interpolate": true,
+        "position": [
+          4.754245352955877e-08,
+          -0.8992233872413635,
+          -0.004999999888241291
+        ],
+        "rotation": [
+          4.371138828673793e-08,
+          0.0,
+          1.0,
+          0.0
+        ],
+        "scale": [
+          2.0,
+          2.0,
+          2.0
+        ]
+      }
+    },
+    {
+      "id": 7,
+      "light": {
+        "castShadows": true,
+        "color": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "falloffRadius": 16.0,
+        "innerConeRad": 0.4000000059604645,
+        "intensity": 4000000.0,
+        "outerConeRad": 0.699999988079071,
+        "type": "Spot"
+      },
+      "name": "SpotLight",
+      "parentId": 0,
+      "transform": {
+        "interpolate": true,
+        "position": [
+          1.2216938734054565,
+          3.0,
+          0.0
+        ],
+        "rotation": [
+          0.7576586604118347,
+          -0.6205055117607117,
+          0.15651243925094604,
+          -0.1281801462173462
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      }
+    },
+    {
+      "id": 8,
+      "light": {
+        "castShadows": true,
+        "color": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "falloffRadius": 16.0,
+        "innerConeRad": 0.4000000059604645,
+        "intensity": 4000000.0,
+        "outerConeRad": 0.699999988079071,
+        "type": "Spot"
+      },
+      "name": "SpotLight Copy",
+      "parentId": 0,
+      "transform": {
+        "interpolate": true,
+        "position": [
+          -2.6837103366851807,
+          3.0,
+          -1.464296817779541
+        ],
+        "rotation": [
+          0.564327597618103,
+          -0.6772997975349426,
+          -0.4697757959365845,
+          0.0459357388317585
+        ],
+        "scale": [
+          1.0,
+          0.9999999403953552,
+          0.9999999403953552
+        ]
+      }
+    },
+    {
+      "gltf": {
+        "castShadows": true,
+        "path": "res://models/beacon_monument.glb",
+        "receiveShadows": true,
+        "visible": true
+      },
+      "id": 9,
+      "name": "Beacon West",
+      "parentId": 0,
+      "transform": {
+        "interpolate": true,
+        "position": [
+          -4.0,
+          0.0,
+          -4.5
+        ],
+        "rotation": [
+          1.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          0.44999998807907104,
+          0.44999998807907104,
+          0.44999998807907104
+        ]
+      }
+    },
+    {
+      "id": 10,
+      "light": {
+        "castShadows": true,
+        "color": [
+          0.15984909236431122,
+          0.8277363181114197,
+          0.996268630027771
+        ],
+        "falloffRadius": 16.0,
+        "innerConeRad": 0.4000000059604645,
+        "intensity": 4298364.0,
+        "outerConeRad": 0.699999988079071,
+        "type": "Point"
+      },
+      "name": "Light Copy",
+      "parentId": 9,
+      "transform": {
+        "interpolate": true,
+        "position": [
+          0.0,
+          3.7289254665374756,
+          0.0
+        ],
+        "rotation": [
+          1.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      }
+    },
+    {
+      "gltf": {
+        "castShadows": true,
+        "path": "res://models/beacon_monument.glb",
+        "receiveShadows": true,
+        "visible": true
+      },
+      "id": 11,
+      "name": "Beacon North",
+      "parentId": 0,
+      "transform": {
+        "interpolate": true,
+        "position": [
+          0.0,
+          0.0,
+          -8.0
+        ],
+        "rotation": [
+          1.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          0.44999998807907104,
+          0.44999998807907104,
+          0.44999998807907104
+        ]
+      }
+    },
+    {
+      "id": 12,
+      "light": {
+        "castShadows": true,
+        "color": [
+          0.15984909236431122,
+          0.8277363181114197,
+          0.996268630027771
+        ],
+        "falloffRadius": 16.0,
+        "innerConeRad": 0.4000000059604645,
+        "intensity": 4298364.0,
+        "outerConeRad": 0.699999988079071,
+        "type": "Point"
+      },
+      "name": "Light Copy Copy",
+      "parentId": 11,
+      "transform": {
+        "interpolate": true,
+        "position": [
+          0.0,
+          3.7289254665374756,
+          0.0
+        ],
+        "rotation": [
+          1.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      }
+    }
+  ],
+  "scene": {
+    "clearColor": [
+      0.05000000074505806,
+      0.07000000029802322,
+      0.10999999940395355,
+      1.0
+    ],
+    "gravity": [
+      0.0,
+      -9.8100004196167,
+      0.0
+    ],
+    "iblDirectory": "res://ibl",
+    "indirectIntensity": 30000.0,
+    "name": "Beacon Run"
+  },
+  "schemaVersion": 1
+}

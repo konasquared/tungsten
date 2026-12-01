@@ -48,6 +48,8 @@ void TestRoundTripString() {
     src.rendering.bloomEnabled = true;
     src.rendering.bloomStrength = 0.35f;
     src.rendering.ambientOcclusionEnabled = true;
+    src.rendering.ambientOcclusionMethod = AmbientOcclusionMethod::GTAO;
+    src.rendering.ambientOcclusionQuality = AmbientOcclusionQuality::High;
     src.rendering.vsync = false;
     src.rendering.maxFps = 144;
 
@@ -77,6 +79,8 @@ void TestRoundTripString() {
     CHECK(dst.rendering.bloomEnabled == src.rendering.bloomEnabled);
     CHECK(Near(dst.rendering.bloomStrength, src.rendering.bloomStrength));
     CHECK(dst.rendering.ambientOcclusionEnabled == src.rendering.ambientOcclusionEnabled);
+    CHECK(dst.rendering.ambientOcclusionMethod == src.rendering.ambientOcclusionMethod);
+    CHECK(dst.rendering.ambientOcclusionQuality == src.rendering.ambientOcclusionQuality);
     CHECK(dst.rendering.vsync == src.rendering.vsync);
     CHECK(dst.rendering.maxFps == src.rendering.maxFps);
 }
@@ -92,6 +96,8 @@ void TestPartialAndSanitization() {
     CHECK(m.rendering.dithering == DitheringMode::Temporal);
     CHECK(m.rendering.shadowType == ShadowTypeMode::PCF);
     CHECK(m.rendering.toneMapper == ToneMapperMode::ACES);
+    CHECK(m.rendering.ambientOcclusionMethod == AmbientOcclusionMethod::SAO);
+    CHECK(m.rendering.ambientOcclusionQuality == AmbientOcclusionQuality::Medium);
 
     // Relative entryScene normalization and clamping
     const std::string dirtyJson = R"({
@@ -213,6 +219,8 @@ void TestRenderContextApplySettingsHeadless() {
     cfg.settings.bloomEnabled = true;
     cfg.settings.bloomStrength = 0.25f;
     cfg.settings.ambientOcclusionEnabled = true;
+    cfg.settings.ambientOcclusionMethod = AmbientOcclusionMethod::GTAO;
+    cfg.settings.ambientOcclusionQuality = AmbientOcclusionQuality::High;
 
     CHECK(rc.Initialize(cfg));
     filament::View* view = rc.GetView();
@@ -224,7 +232,15 @@ void TestRenderContextApplySettingsHeadless() {
     CHECK(view->getShadowType() == filament::View::ShadowType::VSM);
     CHECK(view->getBloomOptions().enabled == true);
     CHECK(Near(view->getBloomOptions().strength, 0.25f));
-    CHECK(view->getAmbientOcclusionOptions().enabled == true);
+    const auto aoInit = view->getAmbientOcclusionOptions();
+    CHECK(aoInit.enabled == true);
+    CHECK(aoInit.aoType == filament::View::AmbientOcclusionOptions::AmbientOcclusionType::GTAO);
+    CHECK(aoInit.quality == filament::QualityLevel::HIGH);
+    CHECK(aoInit.lowPassFilter == filament::QualityLevel::HIGH);
+    CHECK(Near(aoInit.bias, 0.008f));
+    CHECK(Near(aoInit.minHorizonAngleRad, 0.2f));
+    CHECK(Near(aoInit.bilateralThreshold, 0.20f));
+    CHECK(Near(aoInit.resolution, 1.0f));
 
     // Live reconfiguration
     RenderSettings updated{};
@@ -237,6 +253,8 @@ void TestRenderContextApplySettingsHeadless() {
     updated.postProcessingEnabled = false;
     updated.bloomEnabled = false;
     updated.ambientOcclusionEnabled = false;
+    updated.ambientOcclusionMethod = AmbientOcclusionMethod::SAO;
+    updated.ambientOcclusionQuality = AmbientOcclusionQuality::Low;
 
     rc.ApplyRenderSettings(updated);
     CHECK(rc.GetRenderSettings() == updated);
@@ -246,7 +264,12 @@ void TestRenderContextApplySettingsHeadless() {
     CHECK(view->getShadowType() == filament::View::ShadowType::PCSS);
     CHECK(view->isPostProcessingEnabled() == false);
     CHECK(view->getBloomOptions().enabled == false);
-    CHECK(view->getAmbientOcclusionOptions().enabled == false);
+    const auto aoUpdated = view->getAmbientOcclusionOptions();
+    CHECK(aoUpdated.enabled == false);
+    CHECK(aoUpdated.aoType == filament::View::AmbientOcclusionOptions::AmbientOcclusionType::SAO);
+    CHECK(aoUpdated.quality == filament::QualityLevel::LOW);
+    CHECK(aoUpdated.lowPassFilter == filament::QualityLevel::HIGH);
+    CHECK(Near(aoUpdated.resolution, 0.5f));
 
     // Exercise remaining tone mappers
     for (ToneMapperMode tm : {ToneMapperMode::ACES, ToneMapperMode::AgX, ToneMapperMode::Linear}) {
