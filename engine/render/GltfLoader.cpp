@@ -6,12 +6,17 @@
 #include "engine/core/Vfs.h"
 
 #include <filament/Engine.h>
+#include <filament/Material.h>
+#include <filament/MaterialInstance.h>
 #include <filament/RenderableManager.h>
 #include <filament/Scene.h>
+#include <filament/Texture.h>
+#include <filament/TextureSampler.h>
 #include <filament/TransformManager.h>
 #include <gltfio/Animator.h>
 #include <gltfio/AssetLoader.h>
 #include <gltfio/FilamentAsset.h>
+#include <gltfio/FilamentInstance.h>
 #include <gltfio/MaterialProvider.h>
 #include <gltfio/ResourceLoader.h>
 #include <gltfio/TextureProvider.h>
@@ -21,6 +26,7 @@
 #include <cstring>
 #include <limits>
 #include <map>
+#include <unordered_map>
 
 namespace tungsten {
 
@@ -152,6 +158,418 @@ std::optional<std::vector<uint8_t>> EmbedGltfBuffers(
     return glb;
 }
 
+uint8_t SanitizeAnisotropy(uint8_t raw) {
+    if (raw <= 1) return 1;
+    if (raw <= 2) return 2;
+    if (raw <= 4) return 4;
+    if (raw <= 8) return 8;
+    return 16;
+}
+
+struct TextureBlobKey {
+    size_t size = 0;
+    uint64_t hash = 0;
+    bool isSrgb = false;
+
+    bool operator==(const TextureBlobKey&) const = default;
+};
+
+struct TextureBlobKeyHash {
+    size_t operator()(const TextureBlobKey& k) const noexcept {
+        size_t h = std::hash<size_t>{}(k.size);
+        h ^= std::hash<uint64_t>{}(k.hash) + 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2);
+        h ^= std::hash<bool>{}(k.isSrgb) + 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2);
+        return h;
+    }
+};
+
+uint64_t HashTextureSample(const uint8_t* data, size_t size) {
+    constexpr uint64_t kOffset = 14695981039346656037ULL;
+    constexpr uint64_t kPrime = 1099511628211ULL;
+    uint64_t h = kOffset;
+    auto feed = [&](const uint8_t* ptr, size_t count) {
+        for (size_t i = 0; i < count; ++i) {
+            h ^= static_cast<uint64_t>(ptr[i]);
+            h *= kPrime;
+        }
+    };
+    if (!data || size == 0) {
+        return h;
+    }
+    constexpr size_t kWindow = 4096;
+    if (size <= kWindow * 3) {
+        feed(data, size);
+    } else {
+        feed(data, kWindow);
+        feed(data + (size / 2) - (kWindow / 2), kWindow);
+        feed(data + size - kWindow, kWindow);
+    }
+    return h;
+}
+
+using TextureBlobMap = std::unordered_map<TextureBlobKey, const filament::Texture*, TextureBlobKeyHash>;
+
+class TrackingTextureProvider final : public filament::gltfio::TextureProvider {
+public:
+    TrackingTextureProvider(TextureProvider* inner, TextureBlobMap& tracked)
+        : m_inner(inner), m_tracked(tracked) {}
+
+    Texture* pushTexture(
+        const uint8_t* data,
+        size_t byteCount,
+        const char* mimeType,
+        TextureFlags flags) override {
+        if (!m_inner) {
+            return nullptr;
+        }
+        Texture* tex = m_inner->pushTexture(data, byteCount, mimeType, flags);
+        if (tex && data && byteCount > 0) {
+            const bool isSrgb = any(flags & TextureFlags::sRGB);
+            m_tracked[TextureBlobKey{byteCount, HashTextureSample(data, byteCount), isSrgb}] = tex;
+        }
+        return tex;
+    }
+
+    Texture* popTexture() override { return m_inner ? m_inner->popTexture() : nullptr; }
+    void updateQueue() override { if (m_inner) m_inner->updateQueue(); }
+    const char* getPushMessage() const override { return m_inner ? m_inner->getPushMessage() : nullptr; }
+    const char* getPopMessage() const override { return m_inner ? m_inner->getPopMessage() : nullptr; }
+    void waitForCompletion() override { if (m_inner) m_inner->waitForCompletion(); }
+    void cancelDecoding() override { if (m_inner) m_inner->cancelDecoding(); }
+    size_t getPushedCount() const override { return m_inner ? m_inner->getPushedCount() : 0; }
+    size_t getPoppedCount() const override { return m_inner ? m_inner->getPoppedCount() : 0; }
+    size_t getDecodedCount() const override { return m_inner ? m_inner->getDecodedCount() : 0; }
+
+private:
+    TextureProvider* m_inner = nullptr;
+    TextureBlobMap& m_tracked;
+};
+
+uint32_t ReadLe32(const uint8_t* data) {
+    return uint32_t{data[0]}
+         | (uint32_t{data[1]} << 8)
+         | (uint32_t{data[2]} << 16)
+         | (uint32_t{data[3]} << 24);
+}
+
+bool ExtractGltfChunks(
+    std::span<const uint8_t> source,
+    std::span<const uint8_t>& outJson,
+    std::span<const uint8_t>& outBin) {
+    outJson = {};
+    outBin = {};
+    const bool isGlb = source.size() >= 12 && std::memcmp(source.data(), "glTF", 4) == 0;
+    if (!isGlb) {
+        outJson = source;
+        return !outJson.empty();
+    }
+    constexpr size_t kGlbHeaderSize = 12;
+    if (source.size() < kGlbHeaderSize + 8) {
+        return false;
+    }
+    size_t offset = kGlbHeaderSize;
+    while (offset + 8 <= source.size()) {
+        const uint32_t chunkLen = ReadLe32(source.data() + offset);
+        const uint32_t chunkType = ReadLe32(source.data() + offset + 4);
+        offset += 8;
+        if (chunkLen > source.size() - offset) {
+            return false;
+        }
+        if (chunkType == 0x4E4F534Au && outJson.empty()) { // "JSON"
+            outJson = source.subspan(offset, chunkLen);
+        } else if (chunkType == 0x004E4942u && outBin.empty()) { // "BIN\0"
+            outBin = source.subspan(offset, chunkLen);
+        }
+        offset += chunkLen;
+    }
+    return !outJson.empty();
+}
+
+filament::TextureSampler BuildGltfSampler(const nlohmann::json* samplerJson) {
+    using TS = filament::TextureSampler;
+    TS sampler(TS::MinFilter::LINEAR_MIPMAP_LINEAR, TS::MagFilter::LINEAR, TS::WrapMode::REPEAT);
+    if (!samplerJson || !samplerJson->is_object()) {
+        return sampler;
+    }
+    auto toWrap = [](int glVal) {
+        switch (glVal) {
+        case 33071: return TS::WrapMode::CLAMP_TO_EDGE;
+        case 33648: return TS::WrapMode::MIRRORED_REPEAT;
+        case 10497:
+        default:    return TS::WrapMode::REPEAT;
+        }
+    };
+    auto toMag = [](int glVal) {
+        return (glVal == 9728) ? TS::MagFilter::NEAREST : TS::MagFilter::LINEAR;
+    };
+    auto toMin = [](int glVal) {
+        switch (glVal) {
+        case 9728: return TS::MinFilter::NEAREST;
+        case 9729: return TS::MinFilter::LINEAR;
+        case 9984: return TS::MinFilter::NEAREST_MIPMAP_NEAREST;
+        case 9985: return TS::MinFilter::LINEAR_MIPMAP_NEAREST;
+        case 9986: return TS::MinFilter::NEAREST_MIPMAP_LINEAR;
+        case 9987:
+        default:   return TS::MinFilter::LINEAR_MIPMAP_LINEAR;
+        }
+    };
+    if (samplerJson->contains("wrapS") && (*samplerJson)["wrapS"].is_number_integer()) {
+        sampler.setWrapModeS(toWrap((*samplerJson)["wrapS"].get<int>()));
+    }
+    if (samplerJson->contains("wrapT") && (*samplerJson)["wrapT"].is_number_integer()) {
+        sampler.setWrapModeT(toWrap((*samplerJson)["wrapT"].get<int>()));
+    }
+    if (samplerJson->contains("magFilter") && (*samplerJson)["magFilter"].is_number_integer()) {
+        sampler.setMagFilter(toMag((*samplerJson)["magFilter"].get<int>()));
+    }
+    if (samplerJson->contains("minFilter") && (*samplerJson)["minFilter"].is_number_integer()) {
+        sampler.setMinFilter(toMin((*samplerJson)["minFilter"].get<int>()));
+    }
+    return sampler;
+}
+
+void ApplyAnisotropyToBinding(const GltfTextureBinding& binding, uint8_t anisotropy) {
+    if (!binding.material || !binding.texture) {
+        return;
+    }
+    using TS = filament::TextureSampler;
+    TS sampler(
+        static_cast<TS::MinFilter>(binding.minFilter),
+        static_cast<TS::MagFilter>(binding.magFilter),
+        static_cast<TS::WrapMode>(binding.wrapS),
+        static_cast<TS::WrapMode>(binding.wrapT),
+        TS::WrapMode::REPEAT);
+    sampler.setAnisotropy(static_cast<float>(anisotropy));
+    binding.material->setParameter(binding.parameterName.c_str(), binding.texture, sampler);
+}
+
+void CollectAndApplyTextureBindings(
+    std::span<const uint8_t> sourceBytes,
+    const std::unordered_map<std::string, TextureBlobKey>& uriKeys,
+    const TextureBlobMap& trackedTextures,
+    filament::gltfio::FilamentInstance* gltfInstance,
+    uint8_t anisotropy,
+    std::vector<GltfTextureBinding>& outBindings) {
+    if (!gltfInstance || trackedTextures.empty()) {
+        return;
+    }
+
+    std::span<const uint8_t> jsonSpan;
+    std::span<const uint8_t> binSpan;
+    if (!ExtractGltfChunks(sourceBytes, jsonSpan, binSpan)) {
+        return;
+    }
+
+    const auto doc = nlohmann::json::parse(jsonSpan.begin(), jsonSpan.end(), nullptr, false);
+    if (!doc.is_object()) {
+        return;
+    }
+    const auto materialsIt = doc.find("materials");
+    const auto texturesIt = doc.find("textures");
+    const auto imagesIt = doc.find("images");
+    if (materialsIt == doc.end() || !materialsIt->is_array() ||
+        texturesIt == doc.end() || !texturesIt->is_array() ||
+        imagesIt == doc.end() || !imagesIt->is_array()) {
+        return;
+    }
+
+    const auto samplersIt = doc.find("samplers");
+    const auto bufferViewsIt = doc.find("bufferViews");
+
+    // Precompute (size, hash) for each glTF image entry.
+    struct ImageFingerprint {
+        bool valid = false;
+        size_t size = 0;
+        uint64_t hash = 0;
+    };
+    std::vector<ImageFingerprint> imageFingerprints(imagesIt->size());
+    for (size_t i = 0; i < imagesIt->size(); ++i) {
+        const auto& img = (*imagesIt)[i];
+        if (!img.is_object()) {
+            continue;
+        }
+        if (const auto uriIt = img.find("uri"); uriIt != img.end() && uriIt->is_string()) {
+            const auto found = uriKeys.find(uriIt->get_ref<const std::string&>());
+            if (found != uriKeys.end()) {
+                imageFingerprints[i] = {true, found->second.size, found->second.hash};
+            }
+        } else if (const auto bvIt = img.find("bufferView");
+                   bvIt != img.end() && bvIt->is_number_unsigned() &&
+                   bufferViewsIt != doc.end() && bufferViewsIt->is_array() && !binSpan.empty()) {
+            const size_t bvIdx = bvIt->get<size_t>();
+            if (bvIdx < bufferViewsIt->size() && (*bufferViewsIt)[bvIdx].is_object()) {
+                const auto& bv = (*bufferViewsIt)[bvIdx];
+                const size_t byteOffset = bv.value("byteOffset", size_t{0});
+                const size_t byteLength = bv.value("byteLength", size_t{0});
+                if (byteLength > 0 && byteOffset <= binSpan.size() && byteLength <= binSpan.size() - byteOffset) {
+                    const uint8_t* ptr = binSpan.data() + byteOffset;
+                    imageFingerprints[i] = {true, byteLength, HashTextureSample(ptr, byteLength)};
+                }
+            }
+        }
+    }
+
+    auto resolveTexture = [&](size_t texIdx, bool isSrgb,
+                              const filament::Texture*& outTex,
+                              filament::TextureSampler& outSampler) -> bool {
+        if (texIdx >= texturesIt->size() || !(*texturesIt)[texIdx].is_object()) {
+            return false;
+        }
+        const auto& texObj = (*texturesIt)[texIdx];
+
+        // Match gltfio priority: EXT_texture_webp -> KHR_texture_basisu -> source.
+        std::optional<size_t> imgIdx;
+        if (const auto extIt = texObj.find("extensions"); extIt != texObj.end() && extIt->is_object()) {
+            if (const auto webpIt = extIt->find("EXT_texture_webp");
+                webpIt != extIt->end() && webpIt->is_object() &&
+                webpIt->contains("source") && (*webpIt)["source"].is_number_unsigned()) {
+                imgIdx = (*webpIt)["source"].get<size_t>();
+            } else if (const auto basisuIt = extIt->find("KHR_texture_basisu");
+                       basisuIt != extIt->end() && basisuIt->is_object() &&
+                       basisuIt->contains("source") && (*basisuIt)["source"].is_number_unsigned()) {
+                imgIdx = (*basisuIt)["source"].get<size_t>();
+            }
+        }
+        if (!imgIdx && texObj.contains("source") && texObj["source"].is_number_unsigned()) {
+            imgIdx = texObj["source"].get<size_t>();
+        }
+        if (!imgIdx || *imgIdx >= imageFingerprints.size() || !imageFingerprints[*imgIdx].valid) {
+            return false;
+        }
+
+        const auto& fp = imageFingerprints[*imgIdx];
+        const auto foundTex = trackedTextures.find(TextureBlobKey{fp.size, fp.hash, isSrgb});
+        if (foundTex == trackedTextures.end() || !foundTex->second) {
+            return false;
+        }
+        outTex = foundTex->second;
+
+        const nlohmann::json* samplerJson = nullptr;
+        if (const auto sIt = texObj.find("sampler");
+            sIt != texObj.end() && sIt->is_number_unsigned() &&
+            samplersIt != doc.end() && samplersIt->is_array()) {
+            const size_t sIdx = sIt->get<size_t>();
+            if (sIdx < samplersIt->size()) {
+                samplerJson = &(*samplersIt)[sIdx];
+            }
+        }
+        outSampler = BuildGltfSampler(samplerJson);
+        return true;
+    };
+
+    // Index glTF materials by unique name.
+    std::unordered_map<std::string, size_t> uniqueMatByName;
+    std::unordered_map<std::string, size_t> nameCounts;
+    for (size_t i = 0; i < materialsIt->size(); ++i) {
+        const auto& mat = (*materialsIt)[i];
+        if (mat.is_object() && mat.contains("name") && mat["name"].is_string()) {
+            const std::string& name = mat["name"].get_ref<const std::string&>();
+            if (!name.empty()) {
+                nameCounts[name]++;
+                uniqueMatByName[name] = i;
+            }
+        }
+    }
+
+    filament::MaterialInstance* const* miList = gltfInstance->getMaterialInstances();
+    const size_t miCount = gltfInstance->getMaterialInstanceCount();
+    const bool allowIndexFallback = (miCount == materialsIt->size());
+
+    auto tryBindSlot = [&](filament::MaterialInstance* mi,
+                           const nlohmann::json* holder,
+                           const char* jsonKey,
+                           const char* filamentParam,
+                           bool isSrgb) {
+        if (!holder || !holder->is_object()) {
+            return;
+        }
+        const auto slotIt = holder->find(jsonKey);
+        if (slotIt == holder->end() || !slotIt->is_object() ||
+            !slotIt->contains("index") || !(*slotIt)["index"].is_number_unsigned()) {
+            return;
+        }
+        const filament::Material* mat = mi->getMaterial();
+        if (!mat || !mat->hasParameter(filamentParam) || !mat->isSampler(filamentParam)) {
+            return;
+        }
+        const filament::Texture* tex = nullptr;
+        filament::TextureSampler baseSampler;
+        if (!resolveTexture((*slotIt)["index"].get<size_t>(), isSrgb, tex, baseSampler)) {
+            return;
+        }
+        GltfTextureBinding binding{
+            mi,
+            filamentParam,
+            tex,
+            static_cast<uint8_t>(baseSampler.getMinFilter()),
+            static_cast<uint8_t>(baseSampler.getMagFilter()),
+            static_cast<uint8_t>(baseSampler.getWrapModeS()),
+            static_cast<uint8_t>(baseSampler.getWrapModeT())
+        };
+        ApplyAnisotropyToBinding(binding, anisotropy);
+        outBindings.push_back(std::move(binding));
+    };
+
+    for (size_t i = 0; i < miCount; ++i) {
+        filament::MaterialInstance* mi = miList[i];
+        if (!mi) {
+            continue;
+        }
+        std::optional<size_t> matIdx;
+        const char* miName = mi->getName();
+        if (miName && miName[0] != '\0') {
+            const auto cntIt = nameCounts.find(miName);
+            if (cntIt != nameCounts.end() && cntIt->second == 1) {
+                matIdx = uniqueMatByName[miName];
+            }
+        }
+        if (!matIdx && allowIndexFallback) {
+            matIdx = i;
+        }
+        if (!matIdx || *matIdx >= materialsIt->size() || !(*materialsIt)[*matIdx].is_object()) {
+            continue;
+        }
+
+        const auto& matJson = (*materialsIt)[*matIdx];
+        if (const auto pbrIt = matJson.find("pbrMetallicRoughness"); pbrIt != matJson.end()) {
+            tryBindSlot(mi, &(*pbrIt), "baseColorTexture", "baseColorMap", true);
+            tryBindSlot(mi, &(*pbrIt), "metallicRoughnessTexture", "metallicRoughnessMap", false);
+        }
+        tryBindSlot(mi, &matJson, "normalTexture", "normalMap", false);
+        tryBindSlot(mi, &matJson, "occlusionTexture", "occlusionMap", false);
+        tryBindSlot(mi, &matJson, "emissiveTexture", "emissiveMap", true);
+
+        if (const auto extIt = matJson.find("extensions"); extIt != matJson.end() && extIt->is_object()) {
+            if (const auto sgIt = extIt->find("KHR_materials_pbrSpecularGlossiness"); sgIt != extIt->end()) {
+                tryBindSlot(mi, &(*sgIt), "diffuseTexture", "baseColorMap", true);
+                tryBindSlot(mi, &(*sgIt), "specularGlossinessTexture", "metallicRoughnessMap", false);
+            }
+            if (const auto ccIt = extIt->find("KHR_materials_clearcoat"); ccIt != extIt->end()) {
+                tryBindSlot(mi, &(*ccIt), "clearcoatTexture", "clearCoatMap", false);
+                tryBindSlot(mi, &(*ccIt), "clearcoatRoughnessTexture", "clearCoatRoughnessMap", false);
+                tryBindSlot(mi, &(*ccIt), "clearcoatNormalTexture", "clearCoatNormalMap", false);
+            }
+            if (const auto shIt = extIt->find("KHR_materials_sheen"); shIt != extIt->end()) {
+                tryBindSlot(mi, &(*shIt), "sheenColorTexture", "sheenColorMap", true);
+                tryBindSlot(mi, &(*shIt), "sheenRoughnessTexture", "sheenRoughnessMap", false);
+            }
+            if (const auto trIt = extIt->find("KHR_materials_transmission"); trIt != extIt->end()) {
+                tryBindSlot(mi, &(*trIt), "transmissionTexture", "transmissionMap", false);
+            }
+            if (const auto vlIt = extIt->find("KHR_materials_volume"); vlIt != extIt->end()) {
+                tryBindSlot(mi, &(*vlIt), "thicknessTexture", "volumeThicknessMap", false);
+            }
+            if (const auto spIt = extIt->find("KHR_materials_specular"); spIt != extIt->end()) {
+                tryBindSlot(mi, &(*spIt), "specularTexture", "specularMap", false);
+                tryBindSlot(mi, &(*spIt), "specularColorTexture", "specularColorMap", true);
+            }
+            if (const auto anIt = extIt->find("KHR_materials_anisotropy"); anIt != extIt->end()) {
+                tryBindSlot(mi, &(*anIt), "anisotropyTexture", "anisotropyMap", false);
+            }
+        }
+    }
+}
+
 } // namespace
 
 GltfLoader::~GltfLoader() {
@@ -222,6 +640,18 @@ void GltfLoader::Shutdown() {
     }
     m_engine = nullptr;
     m_vfs = nullptr;
+}
+
+void GltfLoader::SetTextureAnisotropy(uint8_t anisotropy) {
+    m_textureAnisotropy = SanitizeAnisotropy(anisotropy);
+    for (auto& instance : m_instances) {
+        if (!instance || !instance->asset) {
+            continue;
+        }
+        for (const auto& binding : instance->textureBindings) {
+            ApplyAnisotropyToBinding(binding, m_textureAnisotropy);
+        }
+    }
 }
 
 AssetHandle<GltfAsset> GltfLoader::LoadModel(const std::string& path) {
@@ -358,16 +788,28 @@ GltfInstance* GltfLoader::CreateInstance(
     }
 
     // A loader per asset keeps identical relative URIs in different models independent.
+    TextureBlobMap trackedTextures;
+    TrackingTextureProvider stbTracker(m_stbDecoder, trackedTextures);
+    TrackingTextureProvider ktxTracker(m_ktxDecoder, trackedTextures);
+
+    std::unordered_map<std::string, TextureBlobKey> uriKeys;
+    uriKeys.reserve(externalResources.size());
+    for (const auto& [uri, bytes] : externalResources) {
+        if (!bytes.empty()) {
+            uriKeys.emplace(uri, TextureBlobKey{bytes.size(), HashTextureSample(bytes.data(), bytes.size()), false});
+        }
+    }
+
     filament::gltfio::ResourceConfiguration config{};
     config.engine = m_engine;
     config.normalizeSkinningWeights = true;
     filament::gltfio::ResourceLoader resources(config);
     if (m_stbDecoder) {
-        resources.addTextureProvider("image/png", m_stbDecoder);
-        resources.addTextureProvider("image/jpeg", m_stbDecoder);
+        resources.addTextureProvider("image/png", &stbTracker);
+        resources.addTextureProvider("image/jpeg", &stbTracker);
     }
     if (m_ktxDecoder) {
-        resources.addTextureProvider("image/ktx2", m_ktxDecoder);
+        resources.addTextureProvider("image/ktx2", &ktxTracker);
     }
 
     for (auto& [uri, bytes] : externalResources) {
@@ -401,6 +843,21 @@ GltfInstance* GltfLoader::CreateInstance(
     instance->receiveShadows = receiveShadows;
     auto* gltfInstance = asset->getInstance();
     if (gltfInstance) {
+        CollectAndApplyTextureBindings(
+            src->bytes,
+            uriKeys,
+            trackedTextures,
+            gltfInstance,
+            m_textureAnisotropy,
+            instance->textureBindings);
+        if (!instance->textureBindings.empty()) {
+            TUNGSTEN_LOG_INFO(
+                "GltfLoader",
+                "Applied {}x anisotropic filtering to {} texture bindings on '{}'",
+                static_cast<int>(m_textureAnisotropy),
+                instance->textureBindings.size(),
+                src->name);
+        }
         instance->animation.Initialize(m_engine->getTransformManager(), *gltfInstance);
         if (const auto* animator = gltfInstance->getAnimator(); animator && src->animationClips.empty()) {
             for (size_t i = 0; i < animator->getAnimationCount(); ++i) {
@@ -463,6 +920,7 @@ void GltfLoader::DestroyInstance(GltfInstance* instance) {
         });
 
     if (instance->asset) {
+        instance->textureBindings.clear();
         if (instance->scene && instance->inScene) {
             instance->scene->removeEntities(
                 instance->asset->getEntities(),

@@ -4,3 +4,4 @@ third_party/
 *.a
 .cache/
 compile_commands.json
+projects/

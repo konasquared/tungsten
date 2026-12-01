@@ -50,6 +50,18 @@ void TestRoundTripString() {
     src.rendering.ambientOcclusionEnabled = true;
     src.rendering.ambientOcclusionMethod = AmbientOcclusionMethod::GTAO;
     src.rendering.ambientOcclusionQuality = AmbientOcclusionQuality::High;
+    src.rendering.ambientOcclusionRadius = 1.75f;
+    src.rendering.ambientOcclusionIntensity = 1.5f;
+    src.rendering.ambientOcclusionPower = 1.4f;
+    src.rendering.ambientOcclusionBentNormals = false;
+    src.rendering.fogEnabled = true;
+    src.rendering.fogDistance = 18.0f;
+    src.rendering.fogDensity = 0.02f;
+    src.rendering.fogMaximumOpacity = 0.7f;
+    src.rendering.fogHeightFalloff = 0.25f;
+    src.rendering.fogColorFromIbl = false;
+    src.rendering.fogInScatteringSize = 30.0f;
+    src.rendering.textureAnisotropy = 16;
     src.rendering.vsync = false;
     src.rendering.maxFps = 144;
 
@@ -81,6 +93,18 @@ void TestRoundTripString() {
     CHECK(dst.rendering.ambientOcclusionEnabled == src.rendering.ambientOcclusionEnabled);
     CHECK(dst.rendering.ambientOcclusionMethod == src.rendering.ambientOcclusionMethod);
     CHECK(dst.rendering.ambientOcclusionQuality == src.rendering.ambientOcclusionQuality);
+    CHECK(Near(dst.rendering.ambientOcclusionRadius, src.rendering.ambientOcclusionRadius));
+    CHECK(Near(dst.rendering.ambientOcclusionIntensity, src.rendering.ambientOcclusionIntensity));
+    CHECK(Near(dst.rendering.ambientOcclusionPower, src.rendering.ambientOcclusionPower));
+    CHECK(dst.rendering.ambientOcclusionBentNormals == src.rendering.ambientOcclusionBentNormals);
+    CHECK(dst.rendering.fogEnabled == src.rendering.fogEnabled);
+    CHECK(Near(dst.rendering.fogDistance, src.rendering.fogDistance));
+    CHECK(Near(dst.rendering.fogDensity, src.rendering.fogDensity));
+    CHECK(Near(dst.rendering.fogMaximumOpacity, src.rendering.fogMaximumOpacity));
+    CHECK(Near(dst.rendering.fogHeightFalloff, src.rendering.fogHeightFalloff));
+    CHECK(dst.rendering.fogColorFromIbl == src.rendering.fogColorFromIbl);
+    CHECK(Near(dst.rendering.fogInScatteringSize, src.rendering.fogInScatteringSize));
+    CHECK(dst.rendering.textureAnisotropy == src.rendering.textureAnisotropy);
     CHECK(dst.rendering.vsync == src.rendering.vsync);
     CHECK(dst.rendering.maxFps == src.rendering.maxFps);
 }
@@ -221,6 +245,17 @@ void TestRenderContextApplySettingsHeadless() {
     cfg.settings.ambientOcclusionEnabled = true;
     cfg.settings.ambientOcclusionMethod = AmbientOcclusionMethod::GTAO;
     cfg.settings.ambientOcclusionQuality = AmbientOcclusionQuality::High;
+    cfg.settings.ambientOcclusionRadius = 1.6f;
+    cfg.settings.ambientOcclusionIntensity = 1.4f;
+    cfg.settings.ambientOcclusionPower = 1.3f;
+    cfg.settings.ambientOcclusionBentNormals = true;
+    cfg.settings.fogEnabled = true;
+    cfg.settings.fogDistance = 15.0f;
+    cfg.settings.fogDensity = 0.015f;
+    cfg.settings.fogMaximumOpacity = 0.6f;
+    cfg.settings.fogHeightFalloff = 0.1f;
+    cfg.settings.fogColorFromIbl = true;
+    cfg.settings.fogInScatteringSize = 24.0f;
 
     CHECK(rc.Initialize(cfg));
     filament::View* view = rc.GetView();
@@ -241,6 +276,19 @@ void TestRenderContextApplySettingsHeadless() {
     CHECK(Near(aoInit.minHorizonAngleRad, 0.2f));
     CHECK(Near(aoInit.bilateralThreshold, 0.20f));
     CHECK(Near(aoInit.resolution, 1.0f));
+    CHECK(Near(aoInit.radius, 1.6f));
+    CHECK(Near(aoInit.intensity, 1.4f));
+    CHECK(Near(aoInit.power, 1.3f));
+    CHECK(aoInit.bentNormals == true);
+    CHECK(aoInit.gtao.linearThickness == true);
+    const auto fogInit = view->getFogOptions();
+    CHECK(fogInit.enabled == true);
+    CHECK(Near(fogInit.distance, 15.0f));
+    CHECK(Near(fogInit.density, 0.015f));
+    CHECK(Near(fogInit.maximumOpacity, 0.6f));
+    CHECK(Near(fogInit.heightFalloff, 0.1f));
+    CHECK(fogInit.fogColorFromIbl == true);
+    CHECK(Near(fogInit.inScatteringSize, 24.0f));
 
     // Live reconfiguration
     RenderSettings updated{};

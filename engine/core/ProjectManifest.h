@@ -58,6 +58,18 @@ struct RenderSettings {
     bool ambientOcclusionEnabled = false;
     AmbientOcclusionMethod ambientOcclusionMethod = AmbientOcclusionMethod::SAO;
     AmbientOcclusionQuality ambientOcclusionQuality = AmbientOcclusionQuality::Medium;
+    float ambientOcclusionRadius = 1.2f;
+    float ambientOcclusionIntensity = 1.25f;
+    float ambientOcclusionPower = 1.2f;
+    bool ambientOcclusionBentNormals = true;
+    bool fogEnabled = false;
+    float fogDistance = 12.0f;
+    float fogDensity = 0.015f;
+    float fogMaximumOpacity = 0.65f;
+    float fogHeightFalloff = 0.12f;
+    bool fogColorFromIbl = true;
+    float fogInScatteringSize = 18.0f;
+    uint8_t textureAnisotropy = 8;
     bool vsync = true;
     uint32_t maxFps = 0;
 

@@ -32,6 +32,14 @@ uint8_t SanitizeMsaaSamples(int raw) {
     return 8;
 }
 
+uint8_t SanitizeAnisotropy(int raw) {
+    if (raw <= 1) return 1;
+    if (raw <= 2) return 2;
+    if (raw <= 4) return 4;
+    if (raw <= 8) return 8;
+    return 16;
+}
+
 void SanitizeManifest(ProjectManifest& m) {
     if (m.schemaVersion == 0) {
         m.schemaVersion = ProjectManifest::kCurrentSchemaVersion;
@@ -47,6 +55,15 @@ void SanitizeManifest(ProjectManifest& m) {
     m.fixedTickHz = std::clamp(m.fixedTickHz, 5u, 240u);
     m.rendering.msaaSampleCount = SanitizeMsaaSamples(static_cast<int>(m.rendering.msaaSampleCount));
     m.rendering.bloomStrength = std::clamp(m.rendering.bloomStrength, 0.0f, 1.0f);
+    m.rendering.ambientOcclusionRadius = std::clamp(m.rendering.ambientOcclusionRadius, 0.05f, 10.0f);
+    m.rendering.ambientOcclusionIntensity = std::clamp(m.rendering.ambientOcclusionIntensity, 0.0f, 4.0f);
+    m.rendering.ambientOcclusionPower = std::clamp(m.rendering.ambientOcclusionPower, 0.1f, 4.0f);
+    m.rendering.fogDistance = std::clamp(m.rendering.fogDistance, 0.0f, 1000.0f);
+    m.rendering.fogDensity = std::clamp(m.rendering.fogDensity, 0.0f, 1.0f);
+    m.rendering.fogMaximumOpacity = std::clamp(m.rendering.fogMaximumOpacity, 0.0f, 1.0f);
+    m.rendering.fogHeightFalloff = std::clamp(m.rendering.fogHeightFalloff, 0.0f, 10.0f);
+    m.rendering.fogInScatteringSize = std::clamp(m.rendering.fogInScatteringSize, -1.0f, 200.0f);
+    m.rendering.textureAnisotropy = SanitizeAnisotropy(static_cast<int>(m.rendering.textureAnisotropy));
 }
 
 bool ShouldUseVfs(const std::string& path, const VirtualFileSystem* vfs) {
@@ -200,8 +217,22 @@ std::string ProjectManifestSerializer::SerializeToString(const ProjectManifest& 
     renderJson["ambientOcclusion"] = {
         {"enabled", clean.rendering.ambientOcclusionEnabled},
         {"method", AmbientOcclusionMethodToString(clean.rendering.ambientOcclusionMethod)},
-        {"quality", AmbientOcclusionQualityToString(clean.rendering.ambientOcclusionQuality)}
+        {"quality", AmbientOcclusionQualityToString(clean.rendering.ambientOcclusionQuality)},
+        {"radius", clean.rendering.ambientOcclusionRadius},
+        {"intensity", clean.rendering.ambientOcclusionIntensity},
+        {"power", clean.rendering.ambientOcclusionPower},
+        {"bentNormals", clean.rendering.ambientOcclusionBentNormals}
     };
+    renderJson["fog"] = {
+        {"enabled", clean.rendering.fogEnabled},
+        {"distance", clean.rendering.fogDistance},
+        {"density", clean.rendering.fogDensity},
+        {"maximumOpacity", clean.rendering.fogMaximumOpacity},
+        {"heightFalloff", clean.rendering.fogHeightFalloff},
+        {"colorFromIbl", clean.rendering.fogColorFromIbl},
+        {"inScatteringSize", clean.rendering.fogInScatteringSize}
+    };
+    renderJson["anisotropy"] = clean.rendering.textureAnisotropy;
     renderJson["vsync"] = clean.rendering.vsync;
     renderJson["maxFps"] = clean.rendering.maxFps;
     root["rendering"] = std::move(renderJson);
@@ -296,7 +327,27 @@ bool ProjectManifestSerializer::DeserializeFromString(
                     parsed.rendering.ambientOcclusionQuality =
                         StringToAmbientOcclusionQuality(aoj["quality"].get<std::string>());
                 }
+                parsed.rendering.ambientOcclusionRadius =
+                    aoj.value("radius", parsed.rendering.ambientOcclusionRadius);
+                parsed.rendering.ambientOcclusionIntensity =
+                    aoj.value("intensity", parsed.rendering.ambientOcclusionIntensity);
+                parsed.rendering.ambientOcclusionPower =
+                    aoj.value("power", parsed.rendering.ambientOcclusionPower);
+                parsed.rendering.ambientOcclusionBentNormals =
+                    aoj.value("bentNormals", parsed.rendering.ambientOcclusionBentNormals);
             }
+            if (rj.contains("fog") && rj["fog"].is_object()) {
+                const json& fj = rj["fog"];
+                parsed.rendering.fogEnabled = fj.value("enabled", parsed.rendering.fogEnabled);
+                parsed.rendering.fogDistance = fj.value("distance", parsed.rendering.fogDistance);
+                parsed.rendering.fogDensity = fj.value("density", parsed.rendering.fogDensity);
+                parsed.rendering.fogMaximumOpacity = fj.value("maximumOpacity", parsed.rendering.fogMaximumOpacity);
+                parsed.rendering.fogHeightFalloff = fj.value("heightFalloff", parsed.rendering.fogHeightFalloff);
+                parsed.rendering.fogColorFromIbl = fj.value("colorFromIbl", parsed.rendering.fogColorFromIbl);
+                parsed.rendering.fogInScatteringSize = fj.value("inScatteringSize", parsed.rendering.fogInScatteringSize);
+            }
+            parsed.rendering.textureAnisotropy = SanitizeAnisotropy(
+                rj.value("anisotropy", static_cast<int>(parsed.rendering.textureAnisotropy)));
             parsed.rendering.vsync = rj.value("vsync", parsed.rendering.vsync);
             parsed.rendering.maxFps = rj.value("maxFps", parsed.rendering.maxFps);
         }

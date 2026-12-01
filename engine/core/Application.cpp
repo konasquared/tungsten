@@ -365,6 +365,7 @@ bool Application::Initialize(const AppConfig& config) {
         Shutdown();
         return false;
     }
+    m_gltf.SetTextureAnisotropy(m_projectManifest.rendering.textureAnisotropy);
 
     if (!m_env.Initialize(m_render.GetEngine(), &m_vfs)) {
         TUNGSTEN_LOG_ERROR("App", "EnvironmentSystem initialization failed");
@@ -439,6 +440,7 @@ void Application::ApplyProjectManifest(const ProjectManifest& manifest) {
     if (m_render.IsInitialized()) {
         m_render.ApplyRenderSettings(m_projectManifest.rendering);
     }
+    m_gltf.SetTextureAnisotropy(m_projectManifest.rendering.textureAnisotropy);
 }
 
 bool Application::SaveProjectManifest(std::string* outError) {

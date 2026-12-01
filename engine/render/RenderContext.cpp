@@ -256,6 +256,25 @@ void RenderContext::ApplyRenderSettings(const RenderSettings& settings) {
     const bool toneMapperChanged = !m_colorGrading || (m_renderSettings.toneMapper != settings.toneMapper);
     m_renderSettings = settings;
     m_renderSettings.bloomStrength = std::clamp(m_renderSettings.bloomStrength, 0.0f, 1.0f);
+    m_renderSettings.ambientOcclusionRadius = std::clamp(m_renderSettings.ambientOcclusionRadius, 0.05f, 10.0f);
+    m_renderSettings.ambientOcclusionIntensity = std::clamp(m_renderSettings.ambientOcclusionIntensity, 0.0f, 4.0f);
+    m_renderSettings.ambientOcclusionPower = std::clamp(m_renderSettings.ambientOcclusionPower, 0.1f, 4.0f);
+    m_renderSettings.fogDistance = std::clamp(m_renderSettings.fogDistance, 0.0f, 1000.0f);
+    m_renderSettings.fogDensity = std::clamp(m_renderSettings.fogDensity, 0.0f, 1.0f);
+    m_renderSettings.fogMaximumOpacity = std::clamp(m_renderSettings.fogMaximumOpacity, 0.0f, 1.0f);
+    m_renderSettings.fogHeightFalloff = std::clamp(m_renderSettings.fogHeightFalloff, 0.0f, 10.0f);
+    m_renderSettings.fogInScatteringSize = std::clamp(m_renderSettings.fogInScatteringSize, -1.0f, 200.0f);
+    if (m_renderSettings.textureAnisotropy <= 1) {
+        m_renderSettings.textureAnisotropy = 1;
+    } else if (m_renderSettings.textureAnisotropy <= 2) {
+        m_renderSettings.textureAnisotropy = 2;
+    } else if (m_renderSettings.textureAnisotropy <= 4) {
+        m_renderSettings.textureAnisotropy = 4;
+    } else if (m_renderSettings.textureAnisotropy <= 8) {
+        m_renderSettings.textureAnisotropy = 8;
+    } else {
+        m_renderSettings.textureAnisotropy = 16;
+    }
     if (m_renderSettings.msaaSampleCount <= 1) {
         m_renderSettings.msaaSampleCount = 1;
     } else if (m_renderSettings.msaaSampleCount <= 2) {
@@ -342,6 +361,11 @@ void RenderContext::ApplyRenderSettings(const RenderSettings& settings) {
         ao.aoType = (m_renderSettings.ambientOcclusionMethod == AmbientOcclusionMethod::GTAO)
             ? filament::View::AmbientOcclusionOptions::AmbientOcclusionType::GTAO
             : filament::View::AmbientOcclusionOptions::AmbientOcclusionType::SAO;
+        ao.radius = m_renderSettings.ambientOcclusionRadius;
+        ao.intensity = m_renderSettings.ambientOcclusionIntensity;
+        ao.power = m_renderSettings.ambientOcclusionPower;
+        ao.bentNormals = m_renderSettings.ambientOcclusionBentNormals;
+        ao.gtao.linearThickness = (m_renderSettings.ambientOcclusionMethod == AmbientOcclusionMethod::GTAO);
         // Mitigate grazing-angle SAO self-occlusion and 2-pixel strided blur striping on flat surfaces.
         ao.bias = 0.008f;
         ao.minHorizonAngleRad = 0.2f;
@@ -378,6 +402,22 @@ void RenderContext::ApplyRenderSettings(const RenderSettings& settings) {
             break;
         }
         m_view->setAmbientOcclusionOptions(ao);
+
+        filament::View::FogOptions fog{};
+        fog.enabled = m_renderSettings.fogEnabled;
+        fog.distance = m_renderSettings.fogDistance;
+        fog.cutOffDistance = 1000.0f; // Keep distant skybox un-fogged
+        fog.density = m_renderSettings.fogDensity;
+        fog.maximumOpacity = m_renderSettings.fogMaximumOpacity;
+        fog.height = 0.0f;
+        fog.heightFalloff = m_renderSettings.fogHeightFalloff;
+        fog.fogColorFromIbl = m_renderSettings.fogColorFromIbl;
+        fog.color = m_renderSettings.fogColorFromIbl
+            ? filament::LinearColor{1.0f, 1.0f, 1.0f}
+            : filament::LinearColor{0.72f, 0.80f, 0.92f};
+        fog.inScatteringStart = m_renderSettings.fogDistance;
+        fog.inScatteringSize = m_renderSettings.fogInScatteringSize;
+        m_view->setFogOptions(fog);
     }
 
     if (m_renderer) {

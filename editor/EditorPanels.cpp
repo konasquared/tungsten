@@ -1494,6 +1494,16 @@ void EditorPanels::DrawProjectSettingsModal(
                 rs.toneMapper = static_cast<ToneMapperMode>(std::clamp(tmIdx, 0, 4));
             }
 
+            const char* anisoItems[] = {"Off (1x)", "2x", "4x", "8x", "16x"};
+            int anisoIdx = (rs.textureAnisotropy <= 1) ? 0
+                         : (rs.textureAnisotropy <= 2) ? 1
+                         : (rs.textureAnisotropy <= 4) ? 2
+                         : (rs.textureAnisotropy <= 8) ? 3 : 4;
+            if (ImGui::Combo("Anisotropic Filtering", &anisoIdx, anisoItems, 5)) {
+                static constexpr uint8_t kAnisoValues[] = {1, 2, 4, 8, 16};
+                rs.textureAnisotropy = kAnisoValues[std::clamp(anisoIdx, 0, 4)];
+            }
+
             ImGui::Separator();
             ImGui::Checkbox("Bloom", &rs.bloomEnabled);
             if (rs.bloomEnabled) {
@@ -1515,6 +1525,22 @@ void EditorPanels::DrawProjectSettingsModal(
                 if (ImGui::Combo("AO Quality", &aoQualityIdx, aoQualityItems, 4)) {
                     rs.ambientOcclusionQuality = static_cast<AmbientOcclusionQuality>(std::clamp(aoQualityIdx, 0, 3));
                 }
+
+                ImGui::SliderFloat("AO Radius (m)", &rs.ambientOcclusionRadius, 0.05f, 5.0f, "%.2f");
+                ImGui::SliderFloat("AO Intensity", &rs.ambientOcclusionIntensity, 0.0f, 3.0f, "%.2f");
+                ImGui::SliderFloat("AO Power", &rs.ambientOcclusionPower, 0.25f, 3.0f, "%.2f");
+                ImGui::Checkbox("AO Bent Normals", &rs.ambientOcclusionBentNormals);
+            }
+
+            ImGui::Separator();
+            ImGui::Checkbox("Atmospheric Fog", &rs.fogEnabled);
+            if (rs.fogEnabled) {
+                ImGui::SliderFloat("Fog Start (m)", &rs.fogDistance, 0.0f, 100.0f, "%.1f");
+                ImGui::SliderFloat("Fog Density", &rs.fogDensity, 0.0f, 0.1f, "%.4f");
+                ImGui::SliderFloat("Fog Max Opacity", &rs.fogMaximumOpacity, 0.0f, 1.0f, "%.2f");
+                ImGui::SliderFloat("Fog Height Falloff", &rs.fogHeightFalloff, 0.0f, 2.0f, "%.2f");
+                ImGui::Checkbox("Fog Color From IBL", &rs.fogColorFromIbl);
+                ImGui::SliderFloat("Sun In-Scattering", &rs.fogInScatteringSize, 0.0f, 100.0f, "%.1f");
             }
 
             ImGui::Separator();

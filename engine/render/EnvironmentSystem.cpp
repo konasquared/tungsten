@@ -276,10 +276,16 @@ EnvironmentSystem::FilamentLightRecord EnvironmentSystem::CreateFilamentLight(
     if (light.type == LightType::Directional && light.castShadows) {
         filament::LightManager::ShadowOptions shadowOpts{};
         shadowOpts.mapSize = 2048;
-        shadowOpts.shadowCascades = 2;
-        shadowOpts.cascadeSplitPositions[0] = 0.25f;
+        shadowOpts.shadowCascades = 4;
+        shadowOpts.shadowFar = 120.0f;
         shadowOpts.shadowNearHint = 0.5f;
         shadowOpts.shadowFarHint = 120.0f;
+        filament::LightManager::ShadowCascades::computePracticalSplits(
+            shadowOpts.cascadeSplitPositions, shadowOpts.shadowCascades, 0.1f, shadowOpts.shadowFar, 0.5f);
+        shadowOpts.screenSpaceContactShadows = true;
+        shadowOpts.stepCount = 12;
+        shadowOpts.maxShadowDistance = 0.5f;
+        shadowOpts.shadowBulbRadius = 0.025f;
         builder.shadowOptions(shadowOpts);
     }
 

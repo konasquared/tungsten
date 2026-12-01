@@ -16,7 +16,9 @@
 
 namespace filament {
 class Engine;
+class MaterialInstance;
 class Scene;
+class Texture;
 
 namespace gltfio {
 class AssetLoader;
@@ -29,6 +31,16 @@ class TextureProvider;
 namespace tungsten {
 
 class VirtualFileSystem;
+
+struct GltfTextureBinding {
+    filament::MaterialInstance* material = nullptr;
+    std::string parameterName;
+    const filament::Texture* texture = nullptr;
+    uint8_t minFilter = 0;
+    uint8_t magFilter = 0;
+    uint8_t wrapS = 0;
+    uint8_t wrapT = 0;
+};
 
 struct GltfAsset {
     std::string name;
@@ -48,6 +60,7 @@ struct GltfInstance {
     bool castShadows = true;
     bool receiveShadows = true;
     AnimationPlayer animation;
+    std::vector<GltfTextureBinding> textureBindings;
 };
 
 class GltfLoader {
@@ -60,6 +73,9 @@ public:
 
     bool Initialize(filament::Engine* engine, VirtualFileSystem* vfs);
     void Shutdown();
+
+    void SetTextureAnisotropy(uint8_t anisotropy);
+    uint8_t GetTextureAnisotropy() const { return m_textureAnisotropy; }
 
     AssetHandle<GltfAsset> LoadModel(const std::string& path);
     bool ReloadModel(const AssetHandle<GltfAsset>& handle, std::string* outError = nullptr);
@@ -94,6 +110,7 @@ private:
     filament::gltfio::AssetLoader* m_assetLoader = nullptr;
     filament::gltfio::TextureProvider* m_stbDecoder = nullptr;
     filament::gltfio::TextureProvider* m_ktxDecoder = nullptr;
+    uint8_t m_textureAnisotropy = 8;
 
     AssetRegistry<GltfAsset> m_registry;
     std::vector<std::unique_ptr<GltfInstance>> m_instances;
