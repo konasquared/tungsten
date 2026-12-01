@@ -1,6 +1,7 @@
 #include "engine/render/EnvironmentSystem.h"
 
 #include "engine/core/Log.h"
+#include "engine/core/Vfs.h"
 #include "engine/ecs/World.h"
 
 #include <filament/Color.h>
@@ -15,54 +16,29 @@
 #include <utils/EntityManager.h>
 
 #include <array>
-#include <filesystem>
-#include <fstream>
 #include <vector>
 
 namespace tungsten {
 
 namespace {
 
-std::vector<uint8_t> ReadFileBytes(const std::filesystem::path& p) {
-    std::ifstream file(p, std::ios::binary | std::ios::ate);
-    if (!file.is_open()) {
-        return {};
-    }
-    const auto size = file.tellg();
-    if (size <= 0) {
-        return {};
-    }
-    std::vector<uint8_t> bytes(static_cast<size_t>(size));
-    file.seekg(0, std::ios::beg);
-    if (!file.read(reinterpret_cast<char*>(bytes.data()), size)) {
-        return {};
-    }
-    return bytes;
-}
-
-std::filesystem::path FindKtxBySuffix(
-    const std::filesystem::path& dir,
-    const std::string& suffix) {
-    const std::filesystem::path dirNamed = dir / (dir.filename().string() + suffix);
-    if (std::filesystem::exists(dirNamed)) {
-        return dirNamed;
-    }
-    const std::filesystem::path iblNamed = dir / ("ibl" + suffix);
-    if (std::filesystem::exists(iblNamed)) {
-        return iblNamed;
-    }
-    std::error_code ec;
-    for (const auto& entry : std::filesystem::directory_iterator(dir, ec)) {
-        if (!entry.is_regular_file()) {
+std::string FindKtxBySuffix(
+    const std::vector<VfsDirEntry>& entries, std::string_view directory, const std::string& suffix) {
+    const std::string dirNamed = VirtualPathFilename(directory) + suffix;
+    const std::string iblNamed = "ibl" + suffix;
+    std::string fallback;
+    for (const auto& entry : entries) {
+        if (entry.isDirectory || !entry.name.ends_with(suffix)) {
             continue;
         }
-        const std::string name = entry.path().filename().string();
-        if (name.size() >= suffix.size() &&
-            name.compare(name.size() - suffix.size(), suffix.size(), suffix) == 0) {
-            return entry.path();
+        if (entry.name == dirNamed) {
+            return entry.virtualPath;
+        }
+        if (entry.name == iblNamed || fallback.empty()) {
+            fallback = entry.virtualPath;
         }
     }
-    return {};
+    return fallback;
 }
 
 filament::LightManager::Type ToFilamentLightType(LightType type) {
@@ -89,12 +65,13 @@ EnvironmentSystem::~EnvironmentSystem() {
     Shutdown(nullptr);
 }
 
-bool EnvironmentSystem::Initialize(filament::Engine* engine) {
-    if (!engine) {
-        TUNGSTEN_LOG_ERROR("EnvironmentSystem", "Initialize called with null filament::Engine");
+bool EnvironmentSystem::Initialize(filament::Engine* engine, VirtualFileSystem* vfs) {
+    if (!engine || !vfs) {
+        TUNGSTEN_LOG_ERROR("EnvironmentSystem", "Initialize called with null engine or VFS");
         return false;
     }
     m_engine = engine;
+    m_vfs = vfs;
     return true;
 }
 
@@ -112,6 +89,7 @@ void EnvironmentSystem::Shutdown(filament::Scene* scene) {
 
     DestroyEnvironment(scene);
     m_engine = nullptr;
+    m_vfs = nullptr;
 }
 
 void EnvironmentSystem::DestroyEnvironment(filament::Scene* scene) {
@@ -147,42 +125,42 @@ void EnvironmentSystem::DestroyEnvironment(filament::Scene* scene) {
 }
 
 bool EnvironmentSystem::LoadKtxDirectory(const std::string& directory, filament::Scene* scene) {
-    if (!m_engine || !scene) {
+    if (!m_engine || !m_vfs || !scene) {
         return false;
     }
 
-    const std::filesystem::path dirPath(directory);
-    if (!std::filesystem::exists(dirPath) || !std::filesystem::is_directory(dirPath)) {
+    if (!m_vfs->Stat(directory).isDirectory) {
         TUNGSTEN_LOG_WARN("EnvironmentSystem", "IBL directory '{}' missing; using procedural fallback", directory);
         SetupProceduralFallback(scene);
         return false;
     }
 
-    const std::filesystem::path iblPath = FindKtxBySuffix(dirPath, "_ibl.ktx");
-    const std::filesystem::path skyboxPath = FindKtxBySuffix(dirPath, "_skybox.ktx");
+    const auto entries = m_vfs->ListDir(directory);
+    const std::string iblPath = FindKtxBySuffix(entries, directory, "_ibl.ktx");
+    const std::string skyboxPath = FindKtxBySuffix(entries, directory, "_skybox.ktx");
     if (iblPath.empty()) {
         TUNGSTEN_LOG_WARN("EnvironmentSystem", "No *_ibl.ktx found in '{}'; using procedural fallback", directory);
         SetupProceduralFallback(scene);
         return false;
     }
 
-    std::vector<uint8_t> iblBytes = ReadFileBytes(iblPath);
-    if (iblBytes.empty()) {
-        TUNGSTEN_LOG_WARN("EnvironmentSystem", "Failed to read '{}'; using procedural fallback", iblPath.string());
+    const auto iblBytes = m_vfs->ReadAllBytes(iblPath);
+    if (!iblBytes || iblBytes->empty()) {
+        TUNGSTEN_LOG_WARN("EnvironmentSystem", "Failed to read '{}'; using procedural fallback", iblPath);
         SetupProceduralFallback(scene);
         return false;
     }
 
     DestroyEnvironment(scene);
 
-    auto* iblBundle = new image::Ktx1Bundle(iblBytes.data(), static_cast<uint32_t>(iblBytes.size()));
+    auto* iblBundle = new image::Ktx1Bundle(iblBytes->data(), static_cast<uint32_t>(iblBytes->size()));
     std::array<filament::math::float3, 9> shBands{};
     const bool hasSh = iblBundle->getSphericalHarmonics(shBands.data());
 
     // createTexture takes ownership of and destroys iblBundle.
     m_iblTexture = ktxreader::Ktx1Reader::createTexture(m_engine, iblBundle, false);
     if (!m_iblTexture) {
-        TUNGSTEN_LOG_WARN("EnvironmentSystem", "Ktx1Reader failed on '{}'; using procedural fallback", iblPath.string());
+        TUNGSTEN_LOG_WARN("EnvironmentSystem", "Ktx1Reader failed on '{}'; using procedural fallback", iblPath);
         SetupProceduralFallback(scene);
         return false;
     }
@@ -201,9 +179,9 @@ bool EnvironmentSystem::LoadKtxDirectory(const std::string& directory, filament:
     scene->setIndirectLight(m_indirectLight);
 
     if (!skyboxPath.empty()) {
-        std::vector<uint8_t> skyBytes = ReadFileBytes(skyboxPath);
-        if (!skyBytes.empty()) {
-            auto* skyBundle = new image::Ktx1Bundle(skyBytes.data(), static_cast<uint32_t>(skyBytes.size()));
+        const auto skyBytes = m_vfs->ReadAllBytes(skyboxPath);
+        if (skyBytes && !skyBytes->empty()) {
+            auto* skyBundle = new image::Ktx1Bundle(skyBytes->data(), static_cast<uint32_t>(skyBytes->size()));
             m_skyboxTexture = ktxreader::Ktx1Reader::createTexture(m_engine, skyBundle, false);
             if (m_skyboxTexture) {
                 m_skybox = filament::Skybox::Builder()
@@ -220,14 +198,14 @@ bool EnvironmentSystem::LoadKtxDirectory(const std::string& directory, filament:
                        .build(*m_engine);
     }
     scene->setSkybox(m_skybox);
-    m_iblDirectory = directory;
+    m_iblDirectory = NormalizeVirtualPath(directory).value();
 
     TUNGSTEN_LOG_INFO(
         "EnvironmentSystem",
         "Loaded IBL '{}' (SH={}, skybox={})",
-        iblPath.string(),
+        iblPath,
         hasSh ? "yes" : "fallback",
-        skyboxPath.empty() ? "procedural" : skyboxPath.string());
+        skyboxPath.empty() ? "procedural" : skyboxPath);
     return true;
 }
 

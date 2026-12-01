@@ -7,7 +7,6 @@
 #include "engine/core/Types.h"
 
 #include <deque>
-#include <filesystem>
 #include <string>
 #include <vector>
 
@@ -56,6 +55,7 @@ struct EditorPanelState {
     // File modal
     bool showFileModal = false;
     bool fileModalSaveMode = false;
+    bool fileModalUseUserRoot = false;
     char fileModalNameBuf[256] = "untitled.scene.json";
 
     // Cached Euler degrees for smooth Inspector dragging

@@ -21,18 +21,18 @@ namespace {
 class TungstenSandboxApp final : public Application {
 protected:
     bool OnInitialize() override {
-        m_env.LoadKtxDirectory(ResolveAssetPath("ibl"), m_render.GetScene());
+        m_env.LoadKtxDirectory("res://ibl", m_render.GetScene());
 
         // Load glTF 2.0 assets and audio clips
-        m_crateModel = m_gltf.LoadModel(ResolveAssetPath("models/wooden_crate.glb"));
-        m_beaconModel = m_gltf.LoadModel(ResolveAssetPath("models/beacon_monument.glb"));
+        m_crateModel = m_gltf.LoadModel("res://models/wooden_crate.glb");
+        m_beaconModel = m_gltf.LoadModel("res://models/beacon_monument.glb");
 
-        m_clipAmbientBeacon = m_audio.LoadClip(ResolveAssetPath("audio/ambient_beacon.wav"));
-        m_clipImpactMetal = m_audio.LoadClip(ResolveAssetPath("audio/impact_metal.wav"));
-        m_clipImpactWood = m_audio.LoadClip(ResolveAssetPath("audio/impact_wood.wav"));
-        m_clipJump = m_audio.LoadClip(ResolveAssetPath("audio/jump.wav"));
-        m_clipPickup = m_audio.LoadClip(ResolveAssetPath("audio/pickup.wav"));
-        m_clipShoot = m_audio.LoadClip(ResolveAssetPath("audio/shoot.wav"));
+        m_clipAmbientBeacon = m_audio.LoadClip("res://audio/ambient_beacon.wav");
+        m_clipImpactMetal = m_audio.LoadClip("res://audio/impact_metal.wav");
+        m_clipImpactWood = m_audio.LoadClip("res://audio/impact_wood.wav");
+        m_clipJump = m_audio.LoadClip("res://audio/jump.wav");
+        m_clipPickup = m_audio.LoadClip("res://audio/pickup.wav");
+        m_clipShoot = m_audio.LoadClip("res://audio/shoot.wav");
 
         // Create shared procedural meshes
         m_boxMesh = m_meshes.CreateBox(Vec3{1.0f, 1.0f, 1.0f}, "UnitBox");

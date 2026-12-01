@@ -1,5 +1,6 @@
 #include "editor/EditorPanels.h"
 
+#include "engine/core/Vfs.h"
 #include "engine/audio/AudioEngine.h"
 #include "engine/core/HotReloader.h"
 #include "engine/core/Log.h"
@@ -19,7 +20,6 @@
 #include <algorithm>
 #include <cctype>
 #include <cstring>
-#include <filesystem>
 
 namespace tungsten {
 
@@ -54,9 +54,9 @@ enum class BrowserAssetKind {
     Audio
 };
 
-BrowserAssetKind ClassifyAsset(const std::filesystem::path& p) {
-    const std::string fn = p.filename().string();
-    const std::string ext = ToLowerStr(p.extension().string());
+BrowserAssetKind ClassifyAsset(std::string_view path) {
+    const std::string fn = VirtualPathFilename(path);
+    const std::string ext = ToLowerStr(VirtualPathExtension(path));
     if (HasSuffix(fn, ".scene.json") || ext == ".json") {
         return BrowserAssetKind::Scene;
     }
@@ -995,7 +995,8 @@ void EditorPanels::DrawBottomDockPanel(
             const bool assetsOpen = ImGui::BeginTabItem("Asset Browser");
             if (assetsOpen) {
                 state.bottomTab = 0;
-                const std::string& rootDir = ctx.assetCtx.assetRoot;
+                const auto* vfs = ctx.assetCtx.vfs;
+                const std::string rootDir = state.currentAssetDir.starts_with("user://") ? "user://" : "res://";
                 if (state.currentAssetDir.empty()) {
                     state.currentAssetDir = rootDir;
                 }
@@ -1005,11 +1006,9 @@ void EditorPanels::DrawBottomDockPanel(
                     state.currentAssetDir = rootDir;
                 }
                 ImGui::SameLine();
-                const std::filesystem::path curP(state.currentAssetDir);
-                const std::filesystem::path rootP(rootDir);
-                if (curP != rootP && curP.has_parent_path()) {
+                if (state.currentAssetDir != rootDir) {
                     if (ImGui::Button("Up")) {
-                        state.currentAssetDir = curP.parent_path().string();
+                        state.currentAssetDir = VirtualPathParent(state.currentAssetDir).value_or(rootDir);
                     }
                     ImGui::SameLine();
                 }
@@ -1026,21 +1025,19 @@ void EditorPanels::DrawBottomDockPanel(
 
                 // Left directory tree + Right file list
                 ImGui::BeginChild("##AssetFolders", ImVec2(190.0f, 0.0f), true);
-                if (ImGui::Selectable("assets/", state.currentAssetDir == rootDir)) {
-                    state.currentAssetDir = rootDir;
-                }
-                std::error_code ec;
-                std::vector<std::filesystem::path> subdirs;
-                for (const auto& entry : std::filesystem::directory_iterator(rootDir, ec)) {
-                    if (entry.is_directory(ec)) {
-                        subdirs.push_back(entry.path());
+                for (const char* root : {"res://", "user://"}) {
+                    if (ImGui::Selectable(root, state.currentAssetDir == root)) {
+                        state.currentAssetDir = root;
                     }
                 }
-                std::sort(subdirs.begin(), subdirs.end());
-                for (const auto& sd : subdirs) {
-                    const std::string label = "  " + sd.filename().string() + "/";
-                    if (ImGui::Selectable(label.c_str(), state.currentAssetDir == sd.string())) {
-                        state.currentAssetDir = sd.string();
+                if (vfs) {
+                    for (const auto& entry : vfs->ListDir(rootDir)) {
+                        if (entry.isDirectory) {
+                            const std::string label = "  " + entry.name + "/";
+                            if (ImGui::Selectable(label.c_str(), state.currentAssetDir == entry.virtualPath)) {
+                                state.currentAssetDir = entry.virtualPath;
+                            }
+                        }
                     }
                 }
                 ImGui::EndChild();
@@ -1048,41 +1045,35 @@ void EditorPanels::DrawBottomDockPanel(
                 ImGui::SameLine();
 
                 ImGui::BeginChild("##AssetFiles", ImVec2(0.0f, 0.0f), true);
-                std::vector<std::filesystem::directory_entry> entries;
-                for (const auto& entry : std::filesystem::directory_iterator(state.currentAssetDir, ec)) {
-                    entries.push_back(entry);
-                }
+                auto entries = vfs ? vfs->ListDir(state.currentAssetDir) : std::vector<VfsDirEntry>{};
                 std::sort(entries.begin(), entries.end(), [](const auto& a, const auto& b) {
-                    const bool da = a.is_directory();
-                    const bool db = b.is_directory();
-                    if (da != db) return da > db;
-                    return a.path().filename().string() < b.path().filename().string();
+                    if (a.isDirectory != b.isDirectory) return a.isDirectory > b.isDirectory;
+                    return a.name < b.name;
                 });
 
                 for (const auto& entry : entries) {
-                    const std::filesystem::path p = entry.path();
-                    const std::string filename = p.filename().string();
+                    const std::string& fullPath = entry.virtualPath;
+                    const std::string& filename = entry.name;
                     if (!ContainsCaseInsensitive(filename, state.assetFilter)) {
                         continue;
                     }
 
-                    if (entry.is_directory(ec)) {
+                    if (entry.isDirectory) {
                         const std::string dirLabel = "[DIR] " + filename;
                         if (ImGui::Selectable(dirLabel.c_str(), false, ImGuiSelectableFlags_AllowDoubleClick)) {
                             if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
-                                state.currentAssetDir = p.string();
+                                state.currentAssetDir = fullPath;
                             }
                         }
                         continue;
                     }
 
-                    const BrowserAssetKind kind = ClassifyAsset(p);
+                    const BrowserAssetKind kind = ClassifyAsset(fullPath);
                     if (state.assetTypeFilter == 1 && kind != BrowserAssetKind::Scene) continue;
                     if (state.assetTypeFilter == 2 && kind != BrowserAssetKind::Model) continue;
                     if (state.assetTypeFilter == 3 && kind != BrowserAssetKind::Material) continue;
                     if (state.assetTypeFilter == 4 && kind != BrowserAssetKind::Audio) continue;
 
-                    const std::string fullPath = p.string();
                     const std::string itemLabel = std::string(KindBadge(kind)) + " " + filename;
                     if (ImGui::Selectable(itemLabel.c_str(), false, ImGuiSelectableFlags_AllowDoubleClick)) {
                         if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
@@ -1220,53 +1211,49 @@ void EditorPanels::DrawFileDialogModal(
         ImGui::Text(state.fileModalSaveMode ? "Save Scene As" : "Open Scene");
         ImGui::Separator();
 
-        const std::filesystem::path scenesDir = std::filesystem::path(ctx.assetCtx.assetRoot) / "scenes";
-        std::error_code ec;
-        std::filesystem::create_directories(scenesDir, ec);
-
-        ImGui::BeginChild("##SceneFilesList", ImVec2(0.0f, 220.0f), true);
-        std::vector<std::filesystem::path> files;
-        for (const auto& entry : std::filesystem::directory_iterator(scenesDir, ec)) {
-            if (entry.is_regular_file(ec)) {
-                files.push_back(entry.path());
+        ImGui::Checkbox("User scenes", &state.fileModalUseUserRoot);
+        const std::string_view scenesDir = state.fileModalUseUserRoot ? "user://scenes" : "res://scenes";
+        const auto submit = [&](const std::string& path) {
+            if (state.fileModalSaveMode) {
+                actions.saveScenePath = path;
+            } else {
+                actions.openScenePath = path;
             }
-        }
-        std::sort(files.begin(), files.end());
-        for (const auto& f : files) {
-            const std::string fn = f.filename().string();
-            const bool selected = (fn == state.fileModalNameBuf);
-            if (ImGui::Selectable(fn.c_str(), selected, ImGuiSelectableFlags_AllowDoubleClick)) {
-                std::snprintf(state.fileModalNameBuf, sizeof(state.fileModalNameBuf), "%s", fn.c_str());
-                if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
-                    const std::string target = (scenesDir / fn).string();
-                    if (state.fileModalSaveMode) {
-                        actions.saveScenePath = target;
-                    } else {
-                        actions.openScenePath = target;
+            ImGui::CloseCurrentPopup();
+        };
+
+        ImGui::BeginChild("##SceneFilesList", ImVec2(0.0f, 200.0f), true);
+        if (ctx.assetCtx.vfs) {
+            for (const auto& entry : ctx.assetCtx.vfs->ListDir(scenesDir)) {
+                if (entry.isDirectory || ClassifyAsset(entry.virtualPath) != BrowserAssetKind::Scene) {
+                    continue;
+                }
+                const auto& fn = entry.name;
+                const bool selected = (fn == state.fileModalNameBuf);
+                if (ImGui::Selectable(fn.c_str(), selected, ImGuiSelectableFlags_AllowDoubleClick)) {
+                    std::snprintf(state.fileModalNameBuf, sizeof(state.fileModalNameBuf), "%s", fn.c_str());
+                    if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+                        submit(entry.virtualPath);
                     }
-                    ImGui::CloseCurrentPopup();
                 }
             }
         }
         ImGui::EndChild();
 
         ImGui::InputText("Filename", state.fileModalNameBuf, sizeof(state.fileModalNameBuf));
-
-        if (ImGui::Button(state.fileModalSaveMode ? "Save" : "Open", ImVec2(110.0f, 0.0f))) {
-            std::string fn(state.fileModalNameBuf);
-            if (!fn.empty()) {
-                if (state.fileModalSaveMode && !HasSuffix(fn, ".scene.json")) {
-                    fn += ".scene.json";
-                }
-                const std::string target = (scenesDir / fn).string();
-                if (state.fileModalSaveMode) {
-                    actions.saveScenePath = target;
-                } else {
-                    actions.openScenePath = target;
-                }
-                ImGui::CloseCurrentPopup();
+        std::string fn(state.fileModalNameBuf);
+        std::optional<std::string> target;
+        if (!fn.empty() && fn.find_first_of("/\\:") == fn.npos && fn != "." && fn != "..") {
+            if (state.fileModalSaveMode && !HasSuffix(fn, ".scene.json")) {
+                fn += ".scene.json";
             }
+            target = JoinVirtualPath(scenesDir, fn);
         }
+        ImGui::BeginDisabled(!target);
+        if (ImGui::Button(state.fileModalSaveMode ? "Save" : "Open", ImVec2(110.0f, 0.0f)) && target) {
+            submit(*target);
+        }
+        ImGui::EndDisabled();
         ImGui::SameLine();
         if (ImGui::Button("Cancel", ImVec2(110.0f, 0.0f))) {
             ImGui::CloseCurrentPopup();

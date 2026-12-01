@@ -1,5 +1,6 @@
 #include "editor/EditorSession.h"
 
+#include "engine/core/Vfs.h"
 #include "engine/audio/AudioEngine.h"
 #include "engine/audio/AudioTypes.h"
 #include "engine/core/Log.h"
@@ -11,7 +12,6 @@
 #include "engine/render/MaterialManager.h"
 #include "engine/render/MeshManager.h"
 
-#include <filesystem>
 #include <vector>
 
 namespace tungsten {
@@ -134,10 +134,7 @@ void EditorSession::NewScene(World& world, const SceneAssetContext& ctx) {
         ctx.physics->SetGravity(m_metadata.gravity);
     }
     if (ctx.env && ctx.filamentScene && !m_metadata.iblDirectory.empty()) {
-        const std::filesystem::path iblPath =
-            ctx.assetRoot.empty() ? std::filesystem::path(m_metadata.iblDirectory)
-                                  : (std::filesystem::path(ctx.assetRoot) / m_metadata.iblDirectory);
-        ctx.env->LoadKtxDirectory(iblPath.string(), ctx.filamentScene);
+        ctx.env->LoadKtxDirectory(m_metadata.iblDirectory, ctx.filamentScene);
         ctx.env->SetIndirectIntensity(m_metadata.indirectIntensity);
     }
 
@@ -159,15 +156,16 @@ bool EditorSession::OpenScene(
         ctx.physics->Reset();
     }
 
+    const std::string targetPath = ctx.vfs ? NormalizeVirtualPath(path).value_or("") : path;
     World loadedWorld;
     SceneMetadata loadedMeta;
-    if (!SceneSerializer::LoadFromFile(path, loadedWorld, loadedMeta, ctx, outError)) {
+    if (!SceneSerializer::LoadFromFile(targetPath, loadedWorld, loadedMeta, ctx, outError)) {
         return false;
     }
 
     world = std::move(loadedWorld);
     m_metadata = std::move(loadedMeta);
-    m_currentScenePath = path;
+    m_currentScenePath = targetPath;
     m_selectedEntity = NullEntity;
     m_dirty = false;
 
@@ -187,7 +185,10 @@ bool EditorSession::SaveScene(
         }
         return false;
     }
-    const std::string targetPath = path.empty() ? m_currentScenePath : path;
+    std::string targetPath = path.empty() ? m_currentScenePath : path;
+    if (ctx.vfs) {
+        targetPath = NormalizeVirtualPath(targetPath).value_or("");
+    }
     if (targetPath.empty()) {
         if (outError) {
             *outError = "No scene file path specified.";
@@ -379,7 +380,8 @@ Entity EditorSession::CreateGltfEntity(
     const SceneAssetContext& ctx,
     const std::string& gltfPath,
     const Vec3& position) {
-    const std::string stem = std::filesystem::path(gltfPath).stem().string();
+    std::string stem = VirtualPathFilename(gltfPath);
+    stem.resize(stem.size() - VirtualPathExtension(gltfPath).size());
     const Entity e = world.CreateEntity(stem.empty() ? "GltfModel" : stem);
     world.GetComponent<TransformComponent>(e).Teleport(position, QuatIdentity());
     auto& gc = world.AddComponent<GltfInstanceComponent>(e);

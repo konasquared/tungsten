@@ -1,4 +1,5 @@
 #include "engine/audio/AudioEngine.h"
+#include "engine/core/Vfs.h"
 #include "engine/core/Math.h"
 #include "engine/ecs/Components.h"
 #include "engine/ecs/TransformSystem.h"
@@ -7,7 +8,6 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
-#include <filesystem>
 #include <string>
 #include <vector>
 
@@ -22,21 +22,6 @@
 using namespace tungsten;
 
 namespace {
-
-std::string ResolveAudioFile(const std::string& filename) {
-    namespace fs = std::filesystem;
-    const fs::path p1 = fs::path("assets/audio") / filename;
-    if (fs::exists(p1)) {
-        return p1.string();
-    }
-#ifdef TUNGSTEN_SOURCE_DIR
-    const fs::path p2 = fs::path(TUNGSTEN_SOURCE_DIR) / "assets/audio" / filename;
-    if (fs::exists(p2)) {
-        return p2.string();
-    }
-#endif
-    return p1.string();
-}
 
 double ComputeRms(const std::vector<float>& samples, size_t skipFrames, uint32_t channels) {
     const size_t startIdx = skipFrames * channels;
@@ -53,15 +38,18 @@ double ComputeRms(const std::vector<float>& samples, size_t skipFrames, uint32_t
 }
 
 double MeasureSourceRmsAtDistance(const Vec3& sourcePos) {
+    VirtualFileSystem vfs;
+    vfs.Mount("res", "", 0, std::make_shared<PhysicalMount>(TUNGSTEN_SOURCE_DIR "/assets", true));
     AudioEngine audio;
     AudioConfig cfg;
+    cfg.vfs = &vfs;
     cfg.preferNoDevice = true;
     cfg.channels = 2;
     cfg.sampleRate = 48000;
     CHECK(audio.Initialize(cfg));
     CHECK(audio.IsNoDevice());
 
-    auto beaconClip = audio.LoadClip(ResolveAudioFile("ambient_beacon.wav"));
+    auto beaconClip = audio.LoadClip("res://audio/ambient_beacon.wav");
     CHECK(beaconClip.IsValid());
 
     World world;
@@ -104,16 +92,24 @@ double MeasureSourceRmsAtDistance(const Vec3& sourcePos) {
 int main() {
     // 1. Clip deduplication and 2D one-shot mixing
     {
+        // Read the fixture through a physical mount, then decode it using only a memory mount.
+        const PhysicalMount fixtures(TUNGSTEN_SOURCE_DIR "/assets", true);
+        auto jump = fixtures.ReadAllBytes("audio/jump.wav");
+        CHECK(jump);
+        VirtualFileSystem vfs;
+        vfs.Mount("res", "", 0, std::make_shared<MemoryMount>(
+            std::vector<std::pair<std::string, std::vector<uint8_t>>>{{"audio/jump.wav", std::move(*jump)}}, true));
         AudioEngine audio;
         AudioConfig cfg;
+        cfg.vfs = &vfs;
         cfg.preferNoDevice = true;
         cfg.channels = 2;
         cfg.sampleRate = 48000;
         CHECK(audio.Initialize(cfg));
 
-        const std::string jumpPath = ResolveAudioFile("jump.wav");
+        const std::string jumpPath = "res://audio/jump.wav";
         auto c1 = audio.LoadClip(jumpPath);
-        auto c2 = audio.LoadClip(jumpPath);
+        auto c2 = audio.LoadClip("res://audio/./jump.wav");
         CHECK(c1.IsValid() && c2.IsValid());
         CHECK(c1.SlotIndex() == c2.SlotIndex());
         CHECK(c1.RefCount() == 2);
@@ -126,6 +122,7 @@ int main() {
         const double rms = ComputeRms(buf, 256, 2);
         CHECK(rms > 0.005);
 
+        CHECK(audio.PlayOneShot3D(c1, Vec3{0.0f, 0.0f, -2.0f}));
         c1.Reset();
         c2.Reset();
         audio.Shutdown();

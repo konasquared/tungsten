@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <string>
 
 namespace filament {
 class Engine;
@@ -17,6 +18,8 @@ union SDL_Event;
 
 namespace tungsten {
 
+class VirtualFileSystem;
+
 class ImGuiLayer {
 public:
     ImGuiLayer();
@@ -30,7 +33,9 @@ public:
         uint32_t width,
         uint32_t height,
         float scaleX = 1.0f,
-        float scaleY = 1.0f);
+        float scaleY = 1.0f,
+        VirtualFileSystem* vfs = nullptr,
+        std::string settingsPath = {});
     void Shutdown();
 
     void Resize(uint32_t width, uint32_t height, float scaleX = 1.0f, float scaleY = 1.0f);
@@ -44,6 +49,10 @@ public:
     bool IsInitialized() const { return m_helper != nullptr; }
 
 private:
+    void SaveSettings();
+
+    VirtualFileSystem* m_vfs = nullptr;
+    std::string m_settingsPath;
     filament::Engine* m_engine = nullptr;
     filament::View* m_overlayView = nullptr;
     std::unique_ptr<filagui::ImGuiHelper> m_helper;

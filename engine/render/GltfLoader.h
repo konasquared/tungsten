@@ -21,12 +21,13 @@ namespace gltfio {
 class AssetLoader;
 class FilamentAsset;
 class MaterialProvider;
-class ResourceLoader;
 class TextureProvider;
 } // namespace gltfio
 } // namespace filament
 
 namespace tungsten {
+
+class VirtualFileSystem;
 
 struct GltfAsset {
     std::string name;
@@ -54,7 +55,7 @@ public:
     GltfLoader(const GltfLoader&) = delete;
     GltfLoader& operator=(const GltfLoader&) = delete;
 
-    bool Initialize(filament::Engine* engine);
+    bool Initialize(filament::Engine* engine, VirtualFileSystem* vfs);
     void Shutdown();
 
     AssetHandle<GltfAsset> LoadModel(const std::string& path);
@@ -84,10 +85,10 @@ public:
     const AssetRegistry<GltfAsset>& Registry() const { return m_registry; }
 
 private:
+    VirtualFileSystem* m_vfs = nullptr;
     filament::Engine* m_engine = nullptr;
     filament::gltfio::MaterialProvider* m_materialProvider = nullptr;
     filament::gltfio::AssetLoader* m_assetLoader = nullptr;
-    filament::gltfio::ResourceLoader* m_resourceLoader = nullptr;
     filament::gltfio::TextureProvider* m_stbDecoder = nullptr;
     filament::gltfio::TextureProvider* m_ktxDecoder = nullptr;
 

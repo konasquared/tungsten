@@ -1,13 +1,15 @@
 #include "engine/audio/AudioEngine.h"
 
 #include "engine/core/Log.h"
+#include "engine/core/Vfs.h"
 #include "engine/ecs/Components.h"
 #include "engine/ecs/World.h"
 
 #include <miniaudio.h>
 
 #include <algorithm>
-#include <filesystem>
+#include <limits>
+#include <type_traits>
 #include <unordered_map>
 #include <vector>
 
@@ -21,22 +23,77 @@ Vec3 SafeDir(const Mat4& m, const Vec3& localAxis, const Vec3& fallback) {
     return (len > 1e-6f) ? (v / len) : fallback;
 }
 
-bool PathsEqual(const std::string& a, const std::string& b) {
-    if (a.empty() || b.empty()) {
-        return false;
+struct MiniaudioVfs {
+    // miniaudio interprets the first member of ma_vfs as its callback table.
+    ma_vfs_callbacks callbacks{};
+    VirtualFileSystem* vfs = nullptr;
+
+    MiniaudioVfs() {
+        callbacks.onOpen = [](ma_vfs* self, const char* path, ma_uint32 mode, ma_vfs_file* file) {
+            if (mode != MA_OPEN_MODE_READ) return MA_ACCESS_DENIED;
+            const auto* adapter = static_cast<MiniaudioVfs*>(self);
+            if (!adapter->vfs) return MA_DOES_NOT_EXIST;
+            try {
+                auto stream = adapter->vfs->OpenRead(path);
+                if (!stream) return MA_DOES_NOT_EXIST;
+                *file = stream.release();
+                return MA_SUCCESS;
+            } catch (...) {
+                return MA_IO_ERROR;
+            }
+        };
+        callbacks.onClose = [](ma_vfs*, ma_vfs_file file) {
+            delete static_cast<IVfsReadStream*>(file);
+            return MA_SUCCESS;
+        };
+        callbacks.onRead = [](ma_vfs*, ma_vfs_file file, void* dst, size_t bytes, size_t* read) {
+            try {
+                auto& stream = *static_cast<IVfsReadStream*>(file);
+                const size_t count = stream.Read(dst, bytes);
+                if (read) *read = count;
+                if (count == 0 && bytes != 0) return stream.Eof() ? MA_AT_END : MA_IO_ERROR;
+                return MA_SUCCESS;
+            } catch (...) {
+                if (read) *read = 0;
+                return MA_IO_ERROR;
+            }
+        };
+        callbacks.onSeek = [](ma_vfs*, ma_vfs_file file, ma_int64 offset, ma_seek_origin origin) {
+            SeekOrigin seekOrigin;
+            switch (origin) {
+            case ma_seek_origin_start: seekOrigin = SeekOrigin::Begin; break;
+            case ma_seek_origin_current: seekOrigin = SeekOrigin::Current; break;
+            case ma_seek_origin_end: seekOrigin = SeekOrigin::End; break;
+            default: return MA_INVALID_ARGS;
+            }
+            try {
+                return static_cast<IVfsReadStream*>(file)->Seek(offset, seekOrigin) ? MA_SUCCESS : MA_BAD_SEEK;
+            } catch (...) {
+                return MA_IO_ERROR;
+            }
+        };
+        callbacks.onTell = [](ma_vfs*, ma_vfs_file file, ma_int64* cursor) {
+            try {
+                const uint64_t position = static_cast<IVfsReadStream*>(file)->Tell();
+                if (position > std::numeric_limits<ma_int64>::max()) return MA_OUT_OF_RANGE;
+                *cursor = static_cast<ma_int64>(position);
+                return MA_SUCCESS;
+            } catch (...) {
+                return MA_IO_ERROR;
+            }
+        };
+        callbacks.onInfo = [](ma_vfs*, ma_vfs_file file, ma_file_info* info) {
+            try {
+                info->sizeInBytes = static_cast<IVfsReadStream*>(file)->Size();
+                return MA_SUCCESS;
+            } catch (...) {
+                return MA_IO_ERROR;
+            }
+        };
     }
-    if (a == b) {
-        return true;
-    }
-    std::error_code ec1;
-    std::error_code ec2;
-    const auto pa = std::filesystem::weakly_canonical(a, ec1);
-    const auto pb = std::filesystem::weakly_canonical(b, ec2);
-    if (!ec1 && !ec2) {
-        return pa == pb;
-    }
-    return std::filesystem::path(a).lexically_normal() == std::filesystem::path(b).lexically_normal();
-}
+};
+
+static_assert(std::is_standard_layout_v<MiniaudioVfs>);
 
 void ApplySoundSpatialSettings(
     ma_sound* sound,
@@ -65,6 +122,7 @@ void ApplySoundSpatialSettings(
 
 struct AudioEngine::Impl {
     AudioConfig config;
+    MiniaudioVfs fileSystem;
     ma_engine engine{};
     bool initialized = false;
     bool noDevice = false;
@@ -182,6 +240,7 @@ bool AudioEngine::Initialize(const AudioConfig& config) {
     }
 
     m_impl->config = config;
+    m_impl->fileSystem.vfs = config.vfs;
     m_impl->masterVolume = std::max(0.0f, config.masterVolume);
 
     ma_result res = MA_ERROR;
@@ -189,6 +248,7 @@ bool AudioEngine::Initialize(const AudioConfig& config) {
 
     if (!config.preferNoDevice) {
         ma_engine_config engCfg = ma_engine_config_init();
+        engCfg.pResourceManagerVFS = &m_impl->fileSystem;
         engCfg.channels = config.channels;
         engCfg.sampleRate = config.sampleRate;
         res = ma_engine_init(&engCfg, &m_impl->engine);
@@ -203,6 +263,7 @@ bool AudioEngine::Initialize(const AudioConfig& config) {
 
     if (usingNoDevice) {
         ma_engine_config engCfg = ma_engine_config_init();
+        engCfg.pResourceManagerVFS = &m_impl->fileSystem;
         engCfg.noDevice = MA_TRUE;
         engCfg.channels = std::max(1u, config.channels);
         engCfg.sampleRate = std::max(8000u, config.sampleRate);
@@ -259,6 +320,7 @@ void AudioEngine::Shutdown() {
     m_registry.Clear();
 
     ma_engine_uninit(&m_impl->engine);
+    m_impl->fileSystem.vfs = nullptr;
     m_impl->initialized = false;
     m_impl->noDevice = false;
 }
@@ -272,17 +334,18 @@ bool AudioEngine::IsNoDevice() const {
 }
 
 AssetHandle<AudioClip> AudioEngine::LoadClip(const std::string& path) {
-    if (path.empty()) {
+    const auto normalized = NormalizeVirtualPath(path);
+    if (!normalized || !m_impl->fileSystem.vfs) {
         return {};
     }
-    return m_registry.Load(path, [](std::string_view key) -> std::unique_ptr<AudioClip> {
-        const std::filesystem::path fsPath(key);
-        if (!std::filesystem::exists(fsPath) || !std::filesystem::is_regular_file(fsPath)) {
+    return m_registry.Load(*normalized, [this](std::string_view key) -> std::unique_ptr<AudioClip> {
+        const auto stat = m_impl->fileSystem.vfs->Stat(key);
+        if (!stat.exists || stat.isDirectory) {
             TUNGSTEN_LOG_ERROR("Audio", "Audio clip '{}' does not exist", key);
             return nullptr;
         }
         auto clip = std::make_unique<AudioClip>();
-        clip->name = fsPath.filename().string();
+        clip->name = VirtualPathFilename(key);
         clip->path = std::string(key);
         TUNGSTEN_LOG_INFO("Audio", "Registered audio clip '{}'", clip->name);
         return clip;
@@ -303,8 +366,9 @@ bool AudioEngine::ReloadClip(const AssetHandle<AudioClip>& handle, std::string* 
         }
         return false;
     }
-    const std::filesystem::path fsPath(current->path);
-    if (!std::filesystem::exists(fsPath) || !std::filesystem::is_regular_file(fsPath)) {
+    const auto* vfs = m_impl->fileSystem.vfs;
+    const auto stat = vfs ? vfs->Stat(current->path) : VfsStat{};
+    if (!stat.exists || stat.isDirectory) {
         if (outError) {
             *outError = "Audio clip file does not exist: " + current->path;
         }
@@ -319,10 +383,11 @@ bool AudioEngine::ReloadClip(const AssetHandle<AudioClip>& handle, std::string* 
 }
 
 bool AudioEngine::ReloadByPath(const std::string& path, std::string* outError) {
+    const auto normalized = NormalizeVirtualPath(path);
     std::vector<AssetHandle<AudioClip>> matching;
     m_registry.ForEachHandle([&](const AssetHandle<AudioClip>& handle) {
         const AudioClip* clip = handle.Get();
-        if (clip && PathsEqual(clip->path, path)) {
+        if (clip && normalized && clip->path == *normalized) {
             matching.push_back(handle);
         }
     });

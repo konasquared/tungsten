@@ -1,4 +1,5 @@
 #include "engine/audio/AudioEngine.h"
+#include "engine/core/Vfs.h"
 #include "engine/core/HotReloader.h"
 #include "engine/core/Math.h"
 #include "engine/ecs/Components.h"
@@ -14,13 +15,9 @@
 #include <filament/Camera.h>
 #include <filament/Engine.h>
 
-#include <chrono>
 #include <cstdio>
 #include <cstdlib>
-#include <filesystem>
-#include <fstream>
 #include <string>
-#include <thread>
 
 #define CHECK(cond)                                                              \
     do {                                                                         \
@@ -32,44 +29,23 @@
 
 using namespace tungsten;
 
-namespace {
-
-std::string ResolveAsset(const std::string& rel) {
-    namespace fs = std::filesystem;
-    const fs::path p1 = fs::path("assets") / rel;
-    if (fs::exists(p1)) {
-        return p1.string();
-    }
-#ifdef TUNGSTEN_SOURCE_DIR
-    const fs::path p2 = fs::path(TUNGSTEN_SOURCE_DIR) / "assets" / rel;
-    if (fs::exists(p2)) {
-        return p2.string();
-    }
-#endif
-    return p1.string();
-}
-
-void BumpFileTimestamp(const std::filesystem::path& p) {
-    std::error_code ec;
-    const auto now = std::filesystem::file_time_type::clock::now();
-    std::filesystem::last_write_time(p, now + std::chrono::seconds(2), ec);
-}
-
-} // namespace
-
 int main() {
-    namespace fs = std::filesystem;
-    const fs::path tempDir = fs::temp_directory_path() / "tungsten_hot_reload_test";
-    fs::remove_all(tempDir);
-    fs::create_directories(tempDir);
+    VirtualFileSystem vfs;
+    vfs.Mount("res", "", 0, std::make_shared<PhysicalMount>(TUNGSTEN_SOURCE_DIR "/assets", true));
+    vfs.Mount("user", "", 0, std::make_shared<MemoryMount>());
 
-    const fs::path tempMat = tempDir / "test_pbr.mat";
-    const fs::path tempGlb = tempDir / "test_crate.glb";
-    const fs::path tempWav = tempDir / "test_clip.wav";
-
-    fs::copy_file(ResolveAsset("materials/standard_pbr.mat"), tempMat, fs::copy_options::overwrite_existing);
-    fs::copy_file(ResolveAsset("models/wooden_crate.glb"), tempGlb, fs::copy_options::overwrite_existing);
-    fs::copy_file(ResolveAsset("audio/pickup.wav"), tempWav, fs::copy_options::overwrite_existing);
+    constexpr auto tempMat = "user://watched/test_pbr.mat";
+    constexpr auto tempGlb = "user://watched/test_crate.glb";
+    constexpr auto tempWav = "user://watched/test_clip.wav";
+    const auto matSource = vfs.ReadAllText("res://materials/standard_pbr.mat");
+    const auto glbSource = vfs.ReadAllBytes("res://models/wooden_crate.glb");
+    const auto wavSource = vfs.ReadAllBytes("res://audio/pickup.wav");
+    CHECK(matSource && glbSource && wavSource);
+    CHECK(vfs.CreateDirectories("user://watched/includes"));
+    CHECK(vfs.WriteAllText("user://watched/includes/pbr.inc", *matSource));
+    CHECK(vfs.WriteAllText(tempMat, "#include \"includes/pbr.inc\"\n"));
+    CHECK(vfs.WriteAllBytes(tempGlb, *glbSource));
+    CHECK(vfs.WriteAllBytes(tempWav, *wavSource));
 
     RenderContext render;
     RenderConfig cfg;
@@ -80,9 +56,9 @@ int main() {
     CHECK(render.Initialize(cfg));
 
     MaterialManager materials;
-    CHECK(materials.Initialize(render.GetEngine()));
+    CHECK(materials.Initialize(render.GetEngine(), &vfs));
     std::string matErr;
-    auto matHandle = materials.LoadFromMatFile("TempPBR", tempMat.string(), true, &matErr);
+    auto matHandle = materials.LoadFromMatFile("TempPBR", tempMat, true, &matErr);
     CHECK(matHandle.IsValid());
     CHECK(matHandle->version == 1);
     filament::Material* initialMatPtr = matHandle->material;
@@ -94,21 +70,22 @@ int main() {
     CHECK(boxMesh.IsValid());
 
     GltfLoader gltf;
-    CHECK(gltf.Initialize(render.GetEngine()));
-    auto gltfHandle = gltf.LoadModel(tempGlb.string());
+    CHECK(gltf.Initialize(render.GetEngine(), &vfs));
+    auto gltfHandle = gltf.LoadModel(tempGlb);
     CHECK(gltfHandle.IsValid());
     CHECK(gltfHandle->version == 1);
 
     AudioEngine audio;
     AudioConfig acfg;
     acfg.preferNoDevice = true;
+    acfg.vfs = &vfs;
     CHECK(audio.Initialize(acfg));
-    auto audioHandle = audio.LoadClip(tempWav.string());
+    auto audioHandle = audio.LoadClip(tempWav);
     CHECK(audioHandle.IsValid());
     CHECK(audioHandle->version == 1);
 
     EnvironmentSystem env;
-    CHECK(env.Initialize(render.GetEngine()));
+    CHECK(env.Initialize(render.GetEngine(), &vfs));
     env.SetupProceduralFallback(render.GetScene());
 
     RenderSystem renderSystem;
@@ -148,17 +125,13 @@ int main() {
     }
 
     AssetHotReloader reloader;
-    reloader.BindSubsystems(&materials, &gltf, &audio);
+    reloader.BindSubsystems(&materials, &gltf, &audio, &vfs);
     reloader.SetPollInterval(0.05f);
-    reloader.WatchFile(tempMat.string(), HotReloadAssetType::Material);
-    reloader.WatchFile(tempGlb.string(), HotReloadAssetType::GltfModel);
-    reloader.WatchFile(tempWav.string(), HotReloadAssetType::AudioClip);
+    reloader.WatchDirectory("user://watched");
     CHECK(reloader.GetWatchedFileCount() == 3);
 
     // 1. Modify .mat with valid change -> reload succeeds, version increments, handle stays valid
-    {
-        std::ofstream out(tempMat, std::ios::binary | std::ios::trunc);
-        out << R"(material {
+    CHECK(vfs.WriteAllText(tempMat, R"(material {
     name : StandardPBR_Edited,
     shadingModel : lit,
     doubleSided : true,
@@ -180,9 +153,7 @@ fragment {
         material.emissive = materialParams.emissive;
     }
 }
-)";
-    }
-    BumpFileTimestamp(tempMat);
+)"));
     const size_t reloadedMat = reloader.Poll(0.1f);
     CHECK(reloadedMat == 1);
     CHECK(matHandle.IsValid());
@@ -204,16 +175,7 @@ fragment {
     }
 
     // 2. Write invalid syntax into .mat -> reload fails cleanly and preserves v2MatPtr
-    {
-        std::ofstream out(tempMat, std::ios::binary | std::ios::trunc);
-        out << "this is invalid material syntax {{{ !!!";
-    }
-    std::this_thread::sleep_for(std::chrono::milliseconds(20));
-    BumpFileTimestamp(tempMat);
-    {
-        std::error_code ec;
-        fs::last_write_time(tempMat, fs::file_time_type::clock::now() + std::chrono::seconds(5), ec);
-    }
+    CHECK(vfs.WriteAllText(tempMat, "this is invalid material syntax {{{ !!!"));
     const size_t failedPoll = reloader.Poll(0.1f);
     CHECK(failedPoll == 1);
     CHECK(matHandle.IsValid());
@@ -223,11 +185,8 @@ fragment {
     CHECK(reloader.GetRecentEvents().back().success == false);
 
     // 3. Hot-reload .glb and .wav
-    {
-        std::error_code ec;
-        fs::last_write_time(tempGlb, fs::file_time_type::clock::now() + std::chrono::seconds(4), ec);
-        fs::last_write_time(tempWav, fs::file_time_type::clock::now() + std::chrono::seconds(4), ec);
-    }
+    CHECK(vfs.WriteAllBytes(tempGlb, *glbSource));
+    CHECK(vfs.WriteAllBytes(tempWav, *wavSource));
     const size_t reloadedAssets = reloader.Poll(0.1f);
     CHECK(reloadedAssets == 2);
     CHECK(gltfHandle.IsValid() && gltfHandle->version == 2);
@@ -249,7 +208,6 @@ fragment {
     materials.Shutdown();
     render.Shutdown();
 
-    fs::remove_all(tempDir);
     std::printf("test_hot_reload: ALL CHECKS PASSED\n");
     return 0;
 }

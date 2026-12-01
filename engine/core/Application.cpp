@@ -19,7 +19,7 @@ namespace tungsten {
 
 namespace {
 
-std::string FindAssetRoot(const std::string& explicitRoot) {
+std::filesystem::path FindAssetRoot(const std::string& explicitRoot) {
     namespace fs = std::filesystem;
     std::vector<fs::path> candidates;
     if (!explicitRoot.empty()) {
@@ -37,6 +37,16 @@ std::string FindAssetRoot(const std::string& explicitRoot) {
         }
     }
     return explicitRoot.empty() ? "assets" : explicitRoot;
+}
+
+std::filesystem::path FindUserRoot() {
+    if (const char* data = std::getenv("XDG_DATA_HOME"); data && std::filesystem::path(data).is_absolute()) {
+        return std::filesystem::path(data) / "tungsten";
+    }
+    if (const char* home = std::getenv("HOME"); home && *home) {
+        return std::filesystem::path(home) / ".local/share/tungsten";
+    }
+    return std::filesystem::path("user_data");
 }
 
 } // namespace
@@ -184,30 +194,11 @@ Application::~Application() {
 }
 
 std::string Application::ResolveAssetPath(const std::string& relativePath) const {
-    namespace fs = std::filesystem;
-    const fs::path rel(relativePath);
-    if (rel.is_absolute()) {
-        return rel.string();
-    }
-    return (fs::path(m_resolvedAssetRoot) / rel).string();
+    return JoinVirtualPath("res://", relativePath).value_or("");
 }
 
 std::string Application::ResolveCompiledMaterialPath(const std::string& filename) const {
-    namespace fs = std::filesystem;
-    std::vector<fs::path> candidates;
-#ifdef TUNGSTEN_COMPILED_MATERIALS_DIR
-    candidates.push_back(fs::path(TUNGSTEN_COMPILED_MATERIALS_DIR) / filename);
-#endif
-    candidates.push_back(fs::path("generated/materials") / filename);
-    candidates.push_back(fs::path("build/generated/materials") / filename);
-    candidates.push_back(fs::path("../generated/materials") / filename);
-    for (const auto& candidate : candidates) {
-        std::error_code ec;
-        if (fs::exists(candidate, ec) && fs::is_regular_file(candidate, ec)) {
-            return candidate.string();
-        }
-    }
-    return (fs::path("generated/materials") / filename).string();
+    return JoinVirtualPath("res://compiled_materials", filename).value_or("");
 }
 
 bool Application::LoadDefaultMaterials() {
@@ -261,8 +252,13 @@ bool Application::Initialize(const AppConfig& config) {
 
     m_config = config;
     m_quitRequested = false;
-    m_resolvedAssetRoot = FindAssetRoot(m_config.assetRoot);
-    TUNGSTEN_LOG_INFO("App", "Asset root: '{}'", m_resolvedAssetRoot);
+    const auto assetRoot = FindAssetRoot(m_config.assetRoot);
+    m_vfs.ClearMounts();
+    m_vfs.Mount("res", "", 0, std::make_shared<PhysicalMount>(assetRoot));
+    m_vfs.Mount("res", "compiled_materials", 10,
+                std::make_shared<PhysicalMount>(TUNGSTEN_COMPILED_MATERIALS_DIR, true));
+    m_vfs.Mount("user", "", 0, std::make_shared<PhysicalMount>(FindUserRoot()));
+    TUNGSTEN_LOG_INFO("App", "Asset root: '{}'", assetRoot.string());
 
     const bool headless = m_config.headlessFrames > 0;
     WindowConfig winCfg;
@@ -291,7 +287,7 @@ bool Application::Initialize(const AppConfig& config) {
         return false;
     }
 
-    if (!m_materials.Initialize(m_render.GetEngine()) || !LoadDefaultMaterials()) {
+    if (!m_materials.Initialize(m_render.GetEngine(), &m_vfs) || !LoadDefaultMaterials()) {
         TUNGSTEN_LOG_ERROR("App", "Material initialization failed");
         Shutdown();
         return false;
@@ -303,13 +299,13 @@ bool Application::Initialize(const AppConfig& config) {
         return false;
     }
 
-    if (!m_gltf.Initialize(m_render.GetEngine())) {
+    if (!m_gltf.Initialize(m_render.GetEngine(), &m_vfs)) {
         TUNGSTEN_LOG_ERROR("App", "GltfLoader initialization failed");
         Shutdown();
         return false;
     }
 
-    if (!m_env.Initialize(m_render.GetEngine())) {
+    if (!m_env.Initialize(m_render.GetEngine(), &m_vfs)) {
         TUNGSTEN_LOG_ERROR("App", "EnvironmentSystem initialization failed");
         Shutdown();
         return false;
@@ -324,7 +320,8 @@ bool Application::Initialize(const AppConfig& config) {
     const uint32_t uiW = headless ? m_config.width : m_window.GetWidth();
     const uint32_t uiH = headless ? m_config.height : m_window.GetHeight();
     const float uiScale = headless ? 1.0f : m_window.GetContentScale();
-    if (!m_imgui.Initialize(m_render.GetEngine(), uiW, uiH, uiScale, uiScale)) {
+    if (!m_imgui.Initialize(m_render.GetEngine(), uiW, uiH, uiScale, uiScale,
+                            headless ? nullptr : &m_vfs, m_config.uiSettingsPath)) {
         TUNGSTEN_LOG_ERROR("App", "ImGuiLayer initialization failed");
         Shutdown();
         return false;
@@ -338,6 +335,7 @@ bool Application::Initialize(const AppConfig& config) {
 
     AudioConfig audioCfg;
     audioCfg.preferNoDevice = headless;
+    audioCfg.vfs = &m_vfs;
     if (!m_audio.Initialize(audioCfg)) {
         TUNGSTEN_LOG_ERROR("App", "AudioEngine initialization failed");
         Shutdown();

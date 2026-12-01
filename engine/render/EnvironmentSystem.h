@@ -19,6 +19,8 @@ class Texture;
 
 namespace tungsten {
 
+class VirtualFileSystem;
+
 class World;
 
 class EnvironmentSystem {
@@ -29,7 +31,7 @@ public:
     EnvironmentSystem(const EnvironmentSystem&) = delete;
     EnvironmentSystem& operator=(const EnvironmentSystem&) = delete;
 
-    bool Initialize(filament::Engine* engine);
+    bool Initialize(filament::Engine* engine, VirtualFileSystem* vfs);
     void Shutdown(filament::Scene* scene = nullptr);
 
     bool LoadKtxDirectory(const std::string& directory, filament::Scene* scene);
@@ -59,6 +61,7 @@ private:
         const Mat4& worldMatrix,
         filament::Scene* scene);
 
+    VirtualFileSystem* m_vfs = nullptr;
     filament::Engine* m_engine = nullptr;
     filament::IndirectLight* m_indirectLight = nullptr;
     filament::Texture* m_iblTexture = nullptr;

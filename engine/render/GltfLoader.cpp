@@ -1,6 +1,9 @@
+#include <nlohmann/json.hpp>
+
 #include "engine/render/GltfLoader.h"
 
 #include "engine/core/Log.h"
+#include "engine/core/Vfs.h"
 
 #include <filament/Engine.h>
 #include <filament/RenderableManager.h>
@@ -14,45 +17,138 @@
 #include <gltfio/materials/uberarchive.h>
 
 #include <algorithm>
-#include <filesystem>
-#include <fstream>
+#include <cstring>
+#include <limits>
+#include <map>
 
 namespace tungsten {
 
 namespace {
 
-std::vector<uint8_t> ReadBinaryFile(const std::filesystem::path& filePath) {
-    std::ifstream file(filePath, std::ios::binary | std::ios::ate);
-    if (!file.is_open()) {
-        return {};
+std::optional<std::string> ResolveResourceUri(std::string_view directory, std::string_view uri) {
+    // Decode URI escapes before normalization so encoded traversal is checked too.
+    auto hex = [](char ch) -> int {
+        if (ch >= '0' && ch <= '9') return ch - '0';
+        if (ch >= 'a' && ch <= 'f') return ch - 'a' + 10;
+        if (ch >= 'A' && ch <= 'F') return ch - 'A' + 10;
+        return -1;
+    };
+    if (uri.find_first_of(":?#") != uri.npos) {
+        return std::nullopt;
     }
-    const auto endPos = file.tellg();
-    if (endPos <= 0) {
-        return {};
+    std::string relative;
+    for (size_t i = 0; i < uri.size(); ++i) {
+        if (uri[i] != '%') {
+            relative += uri[i];
+            continue;
+        }
+        if (uri.size() - i < 3 || hex(uri[i + 1]) < 0 || hex(uri[i + 2]) < 0) {
+            return std::nullopt;
+        }
+        relative += static_cast<char>(hex(uri[i + 1]) * 16 + hex(uri[i + 2]));
+        i += 2;
     }
-    std::vector<uint8_t> data(static_cast<size_t>(endPos));
-    file.seekg(0, std::ios::beg);
-    if (!file.read(reinterpret_cast<char*>(data.data()), endPos)) {
-        return {};
-    }
-    return data;
+    return JoinVirtualPath(directory, relative);
 }
 
-bool PathsEqual(const std::string& a, const std::string& b) {
-    if (a.empty() || b.empty()) {
-        return false;
+using ExternalResources = std::map<std::string, std::vector<uint8_t>, std::less<>>;
+
+bool IsExternalResource(std::string_view uri) {
+    return !uri.empty() && !uri.starts_with("data:");
+}
+
+std::string BufferDataUri(std::span<const uint8_t> bytes) {
+    constexpr std::string_view alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::string uri = "data:application/octet-stream;base64,";
+    uri.reserve(uri.size() + (bytes.size() + 2) / 3 * 4);
+    for (size_t i = 0; i < bytes.size(); i += 3) {
+        const bool second = bytes.size() - i > 1;
+        const bool third = bytes.size() - i > 2;
+        const uint32_t value = (uint32_t{bytes[i]} << 16) |
+            (second ? uint32_t{bytes[i + 1]} << 8 : 0) | (third ? bytes[i + 2] : 0);
+        uri += alphabet[value >> 18];
+        uri += alphabet[(value >> 12) & 63];
+        uri += second ? alphabet[(value >> 6) & 63] : '=';
+        uri += third ? alphabet[value & 63] : '=';
     }
-    if (a == b) {
-        return true;
+    return uri;
+}
+
+void WriteLe32(std::vector<uint8_t>& bytes, size_t offset, uint32_t value) {
+    for (size_t i = 0; i < 4; ++i) {
+        bytes[offset + i] = static_cast<uint8_t>(value >> (i * 8));
     }
-    std::error_code ec1;
-    std::error_code ec2;
-    const auto pa = std::filesystem::weakly_canonical(a, ec1);
-    const auto pb = std::filesystem::weakly_canonical(b, ec2);
-    if (!ec1 && !ec2) {
-        return pa == pb;
+}
+
+// Desktop Filament builds can use cgltf's disk reader for external geometry buffers
+// even when they are registered with ResourceLoader. Inline those buffers in memory.
+// Image URIs stay intact and continue to use ResourceLoader's data cache.
+std::optional<std::vector<uint8_t>> EmbedGltfBuffers(
+    std::span<const uint8_t> source, const ExternalResources& resources) {
+    using nlohmann::json;
+    constexpr size_t glbHeaderSize = 20; // GLB header and first (JSON) chunk header.
+    const bool isGlb = source.size() >= 4 && std::memcmp(source.data(), "glTF", 4) == 0;
+    auto jsonBytes = source;
+    if (isGlb) {
+        if (source.size() < glbHeaderSize) {
+            return std::nullopt;
+        }
+        uint32_t jsonSize = 0;
+        for (size_t i = 0; i < 4; ++i) {
+            jsonSize |= uint32_t{source[12 + i]} << (i * 8);
+        }
+        if (jsonSize > source.size() - glbHeaderSize) {
+            return std::nullopt;
+        }
+        jsonBytes = source.subspan(glbHeaderSize, jsonSize);
     }
-    return std::filesystem::path(a).lexically_normal() == std::filesystem::path(b).lexically_normal();
+
+    auto document = json::parse(jsonBytes.begin(), jsonBytes.end(), nullptr, false);
+    if (!document.is_object()) {
+        return std::nullopt;
+    }
+    bool changed = false;
+    const auto buffers = document.find("buffers");
+    if (buffers != document.end() && buffers->is_array()) {
+        for (auto& buffer : *buffers) {
+            const auto uri = buffer.find("uri");
+            if (uri == buffer.end() || !uri->is_string() || !IsExternalResource(uri->get_ref<const std::string&>())) {
+                continue;
+            }
+            const auto data = resources.find(uri->get_ref<const std::string&>());
+            const auto size = buffer.find("byteLength");
+            if (data == resources.end() || size == buffer.end() || !size->is_number_unsigned() ||
+                size->get<uint64_t>() > data->second.size()) {
+                return std::nullopt;
+            }
+            *uri = BufferDataUri(std::span(data->second).first(size->get<size_t>()));
+            changed = true;
+        }
+    }
+    if (!changed) {
+        return std::vector<uint8_t>{};
+    }
+
+    std::string rewritten = document.dump();
+    if (!isGlb) {
+        if (rewritten.size() > std::numeric_limits<uint32_t>::max()) {
+            return std::nullopt;
+        }
+        return std::vector<uint8_t>(rewritten.begin(), rewritten.end());
+    }
+
+    rewritten.append((4 - rewritten.size() % 4) % 4, ' ');
+    const auto remaining = source.subspan(glbHeaderSize + jsonBytes.size());
+    const size_t total = glbHeaderSize + rewritten.size() + remaining.size();
+    if (total > std::numeric_limits<uint32_t>::max()) {
+        return std::nullopt;
+    }
+    std::vector<uint8_t> glb(source.begin(), source.begin() + glbHeaderSize);
+    WriteLe32(glb, 8, static_cast<uint32_t>(total));
+    WriteLe32(glb, 12, static_cast<uint32_t>(rewritten.size()));
+    glb.insert(glb.end(), rewritten.begin(), rewritten.end());
+    glb.insert(glb.end(), remaining.begin(), remaining.end());
+    return glb;
 }
 
 } // namespace
@@ -61,17 +157,18 @@ GltfLoader::~GltfLoader() {
     Shutdown();
 }
 
-bool GltfLoader::Initialize(filament::Engine* engine) {
-    if (!engine) {
-        TUNGSTEN_LOG_ERROR("GltfLoader", "Initialize called with null filament::Engine");
+bool GltfLoader::Initialize(filament::Engine* engine, VirtualFileSystem* vfs) {
+    if (!engine || !vfs) {
+        TUNGSTEN_LOG_ERROR("GltfLoader", "Initialize called with null engine or VFS");
         return false;
     }
-    if (m_engine == engine && m_assetLoader) {
+    if (m_engine == engine && m_vfs == vfs && m_assetLoader) {
         return true;
     }
     Shutdown();
 
     m_engine = engine;
+    m_vfs = vfs;
     m_materialProvider = filament::gltfio::createUbershaderProvider(
         m_engine, UBERARCHIVE_DEFAULT_DATA, UBERARCHIVE_DEFAULT_SIZE);
     if (!m_materialProvider) {
@@ -94,21 +191,8 @@ bool GltfLoader::Initialize(filament::Engine* engine) {
         return false;
     }
 
-    filament::gltfio::ResourceConfiguration config{};
-    config.engine = m_engine;
-    config.gltfPath = "";
-    config.normalizeSkinningWeights = true;
-    m_resourceLoader = new filament::gltfio::ResourceLoader(config);
-
     m_stbDecoder = filament::gltfio::createStbProvider(m_engine);
     m_ktxDecoder = filament::gltfio::createKtx2Provider(m_engine);
-    if (m_stbDecoder) {
-        m_resourceLoader->addTextureProvider("image/png", m_stbDecoder);
-        m_resourceLoader->addTextureProvider("image/jpeg", m_stbDecoder);
-    }
-    if (m_ktxDecoder) {
-        m_resourceLoader->addTextureProvider("image/ktx2", m_ktxDecoder);
-    }
 
     TUNGSTEN_LOG_INFO("GltfLoader", "Initialized gltfio AssetLoader with UbershaderProvider");
     return true;
@@ -118,10 +202,6 @@ void GltfLoader::Shutdown() {
     DestroyAllInstances();
     m_registry.Clear();
 
-    if (m_resourceLoader) {
-        delete m_resourceLoader;
-        m_resourceLoader = nullptr;
-    }
     if (m_stbDecoder) {
         delete m_stbDecoder;
         m_stbDecoder = nullptr;
@@ -140,24 +220,25 @@ void GltfLoader::Shutdown() {
         m_materialProvider = nullptr;
     }
     m_engine = nullptr;
+    m_vfs = nullptr;
 }
 
 AssetHandle<GltfAsset> GltfLoader::LoadModel(const std::string& path) {
-    if (path.empty()) {
+    const auto normalized = NormalizeVirtualPath(path);
+    if (!m_vfs || !normalized) {
         return {};
     }
 
-    return m_registry.Load(path, [](std::string_view key) -> std::unique_ptr<GltfAsset> {
-        const std::filesystem::path fsPath(key);
-        std::vector<uint8_t> bytes = ReadBinaryFile(fsPath);
-        if (bytes.empty()) {
+    return m_registry.Load(*normalized, [this](std::string_view key) -> std::unique_ptr<GltfAsset> {
+        auto bytes = m_vfs->ReadAllBytes(key);
+        if (!bytes || bytes->empty()) {
             TUNGSTEN_LOG_ERROR("GltfLoader", "Failed to read glTF file '{}'", key);
             return nullptr;
         }
         auto asset = std::make_unique<GltfAsset>();
-        asset->name = fsPath.filename().string();
+        asset->name = VirtualPathFilename(key);
         asset->path = std::string(key);
-        asset->bytes = std::move(bytes);
+        asset->bytes = std::move(*bytes);
         TUNGSTEN_LOG_INFO("GltfLoader", "Cached glTF source '{}' ({} bytes)", asset->name, asset->bytes.size());
         return asset;
     });
@@ -177,9 +258,8 @@ bool GltfLoader::ReloadModel(const AssetHandle<GltfAsset>& handle, std::string* 
         }
         return false;
     }
-    const std::filesystem::path fsPath(current->path);
-    std::vector<uint8_t> bytes = ReadBinaryFile(fsPath);
-    if (bytes.empty()) {
+    auto bytes = m_vfs->ReadAllBytes(current->path);
+    if (!bytes || bytes->empty()) {
         if (outError) {
             *outError = "Failed to read glTF file '" + current->path + "'";
         }
@@ -189,17 +269,18 @@ bool GltfLoader::ReloadModel(const AssetHandle<GltfAsset>& handle, std::string* 
     auto replacement = std::make_unique<GltfAsset>();
     replacement->name = current->name;
     replacement->path = current->path;
-    replacement->bytes = std::move(bytes);
+    replacement->bytes = std::move(*bytes);
     replacement->version = current->version + 1;
     replacement->boundingBox = current->boundingBox;
     return m_registry.Reload(handle, std::move(replacement));
 }
 
 bool GltfLoader::ReloadByPath(const std::string& path, std::string* outError) {
+    const auto normalized = NormalizeVirtualPath(path);
     std::vector<AssetHandle<GltfAsset>> matching;
     m_registry.ForEachHandle([&](const AssetHandle<GltfAsset>& handle) {
         const GltfAsset* asset = handle.Get();
-        if (asset && PathsEqual(asset->path, path)) {
+        if (asset && normalized && asset->path == *normalized) {
             matching.push_back(handle);
         }
     });
@@ -224,12 +305,12 @@ GltfInstance* GltfLoader::CreateInstance(
     bool visible,
     bool castShadows,
     bool receiveShadows) {
-    if (!m_engine || !m_assetLoader || !m_resourceLoader || !model.IsValid()) {
+    if (!m_engine || !m_assetLoader || !m_vfs || !model.IsValid()) {
         return nullptr;
     }
 
     const GltfAsset* src = model.Get();
-    if (!src || src->bytes.empty()) {
+    if (!src || src->bytes.empty() || src->bytes.size() > std::numeric_limits<uint32_t>::max()) {
         return nullptr;
     }
 
@@ -240,39 +321,64 @@ GltfInstance* GltfLoader::CreateInstance(
         return nullptr;
     }
 
-    const std::filesystem::path fsPath = std::filesystem::absolute(src->path);
-    const std::string absPathStr = fsPath.string();
-    const std::filesystem::path parentDir = fsPath.parent_path();
-
-    filament::gltfio::ResourceConfiguration config{};
-    config.engine = m_engine;
-    config.gltfPath = absPathStr.c_str();
-    config.normalizeSkinningWeights = true;
-    m_resourceLoader->setConfiguration(config);
-
+    const auto parent = VirtualPathParent(src->path);
+    ExternalResources externalResources;
     const char* const* uris = asset->getResourceUris();
-    const size_t uriCount = asset->getResourceUriCount();
-    for (size_t i = 0; i < uriCount; ++i) {
+    for (size_t i = 0; i < asset->getResourceUriCount(); ++i) {
         const char* uri = uris[i];
-        if (!uri || uri[0] == '\0') {
+        if (!uri || !IsExternalResource(uri) || externalResources.contains(uri)) {
             continue;
         }
-        const std::filesystem::path resPath = parentDir / uri;
-        std::vector<uint8_t> resBytes = ReadBinaryFile(resPath);
-        if (!resBytes.empty()) {
-            auto* heapVec = new std::vector<uint8_t>(std::move(resBytes));
-            filament::gltfio::ResourceLoader::BufferDescriptor desc(
-                heapVec->data(),
-                heapVec->size(),
-                [](void*, size_t, void* user) {
-                    delete static_cast<std::vector<uint8_t>*>(user);
-                },
-                heapVec);
-            m_resourceLoader->addResourceData(uri, std::move(desc));
+        const auto path = parent ? ResolveResourceUri(*parent, uri) : std::nullopt;
+        auto bytes = path ? m_vfs->ReadAllBytes(*path) : std::nullopt;
+        if (!bytes || bytes->empty()) {
+            TUNGSTEN_LOG_ERROR("GltfLoader", "Failed to read glTF resource '{}' for '{}'", uri, src->path);
+            m_assetLoader->destroyAsset(asset);
+            return nullptr;
+        }
+        externalResources.emplace(uri, std::move(*bytes));
+    }
+
+    if (!externalResources.empty()) {
+        const auto embedded = EmbedGltfBuffers(src->bytes, externalResources);
+        if (!embedded) {
+            TUNGSTEN_LOG_ERROR("GltfLoader", "Invalid external buffer declaration in '{}'", src->path);
+            m_assetLoader->destroyAsset(asset);
+            return nullptr;
+        }
+        if (!embedded->empty()) {
+            m_assetLoader->destroyAsset(asset);
+            asset = m_assetLoader->createAsset(embedded->data(), static_cast<uint32_t>(embedded->size()));
+            if (!asset) {
+                TUNGSTEN_LOG_ERROR("GltfLoader", "gltfio failed to parse '{}' with embedded buffers", src->path);
+                return nullptr;
+            }
         }
     }
 
-    if (!m_resourceLoader->loadResources(asset)) {
+    // A loader per asset keeps identical relative URIs in different models independent.
+    filament::gltfio::ResourceConfiguration config{};
+    config.engine = m_engine;
+    config.normalizeSkinningWeights = true;
+    filament::gltfio::ResourceLoader resources(config);
+    if (m_stbDecoder) {
+        resources.addTextureProvider("image/png", m_stbDecoder);
+        resources.addTextureProvider("image/jpeg", m_stbDecoder);
+    }
+    if (m_ktxDecoder) {
+        resources.addTextureProvider("image/ktx2", m_ktxDecoder);
+    }
+
+    for (auto& [uri, bytes] : externalResources) {
+        auto* buffer = new std::vector<uint8_t>(std::move(bytes));
+        resources.addResourceData(uri.c_str(), {
+            buffer->data(), buffer->size(),
+            [](void*, size_t, void* user) { delete static_cast<std::vector<uint8_t>*>(user); },
+            buffer
+        });
+    }
+
+    if (!resources.loadResources(asset)) {
         TUNGSTEN_LOG_ERROR("GltfLoader", "Failed to upload glTF resources for '{}'", src->path);
         m_assetLoader->destroyAsset(asset);
         return nullptr;

@@ -15,6 +15,8 @@ class Material;
 
 namespace tungsten {
 
+class VirtualFileSystem;
+
 struct MaterialAsset {
     std::string name;
     filament::Material* material = nullptr;
@@ -32,7 +34,7 @@ public:
     MaterialManager(const MaterialManager&) = delete;
     MaterialManager& operator=(const MaterialManager&) = delete;
 
-    bool Initialize(filament::Engine* engine);
+    bool Initialize(filament::Engine* engine, VirtualFileSystem* vfs);
     void Shutdown();
 
     AssetHandle<MaterialAsset> LoadPrecompiled(std::string_view key, const std::string& filamatPath, bool isPbr = true);
@@ -61,6 +63,7 @@ public:
 private:
     filament::Material* CompileMatFile(const std::string& matPath, std::string* outError);
 
+    VirtualFileSystem* m_vfs = nullptr;
     filament::Engine* m_engine = nullptr;
     AssetRegistry<MaterialAsset> m_registry;
     std::vector<filament::Material*> m_retiredMaterials;

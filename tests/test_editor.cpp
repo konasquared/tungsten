@@ -3,6 +3,7 @@
 #include "editor/EditorSession.h"
 #include "editor/TransformGizmo.h"
 
+#include "engine/core/Vfs.h"
 #include "engine/core/Math.h"
 #include "engine/ecs/Components.h"
 #include "engine/ecs/TransformSystem.h"
@@ -137,7 +138,10 @@ void TestPlayPauseStepStopSnapshot() {
     CHECK(physics.Initialize());
 
     World world;
+    VirtualFileSystem vfs;
+    vfs.Mount("user", "", 0, std::make_shared<MemoryMount>());
     SceneAssetContext ctx{};
+    ctx.vfs = &vfs;
     ctx.physics = &physics;
 
     EditorSession session;
@@ -184,6 +188,14 @@ void TestPlayPauseStepStopSnapshot() {
     CHECK(world.EntityCount() == beforeDup + 1);
     session.DeleteEntity(world, dup);
     CHECK(world.EntityCount() == beforeDup);
+
+    constexpr auto scenePath = "user://scenes/editor.scene.json";
+    CHECK(session.SaveScene(scenePath, world, ctx));
+    CHECK(vfs.Exists(scenePath));
+    session.NewScene(world, ctx);
+    CHECK(session.OpenScene("user://scenes/./editor.scene.json", world, ctx));
+    CHECK(session.GetCurrentScenePath() == scenePath);
+    CHECK(world.IsValid(world.FindByName("FallingBox")));
 
     world.Clear();
     physics.Shutdown();

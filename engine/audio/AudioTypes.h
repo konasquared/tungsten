@@ -5,6 +5,8 @@
 
 namespace tungsten {
 
+class VirtualFileSystem;
+
 struct AudioClip {
     std::string name;
     std::string path;
@@ -17,6 +19,7 @@ struct AudioConfig {
     uint32_t channels = 2;
     uint32_t oneShotPoolSize = 32;
     float masterVolume = 1.0f;
+    VirtualFileSystem* vfs = nullptr;
 };
 
 } // namespace tungsten

@@ -1,3 +1,4 @@
+#include "engine/core/Vfs.h"
 #include "engine/core/Math.h"
 #include "engine/ecs/Components.h"
 #include "engine/ecs/TransformSystem.h"
@@ -18,7 +19,6 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
-#include <filesystem>
 #include <string>
 #include <vector>
 
@@ -32,41 +32,10 @@
 
 using namespace tungsten;
 
-namespace {
-
-std::string ResolveAsset(const std::string& rel) {
-    namespace fs = std::filesystem;
-    const fs::path p1 = fs::path("assets") / rel;
-    if (fs::exists(p1)) {
-        return p1.string();
-    }
-#ifdef TUNGSTEN_SOURCE_DIR
-    const fs::path p2 = fs::path(TUNGSTEN_SOURCE_DIR) / "assets" / rel;
-    if (fs::exists(p2)) {
-        return p2.string();
-    }
-#endif
-    return p1.string();
-}
-
-std::string ResolveFilamat(const std::string& filename) {
-    namespace fs = std::filesystem;
-#ifdef TUNGSTEN_COMPILED_MATERIALS_DIR
-    const fs::path p0 = fs::path(TUNGSTEN_COMPILED_MATERIALS_DIR) / filename;
-    if (fs::exists(p0)) {
-        return p0.string();
-    }
-#endif
-    const fs::path p1 = fs::path("generated/materials") / filename;
-    if (fs::exists(p1)) {
-        return p1.string();
-    }
-    return (fs::path("build/generated/materials") / filename).string();
-}
-
-} // namespace
-
 int main() {
+    VirtualFileSystem vfs;
+    vfs.Mount("res", "", 0, std::make_shared<PhysicalMount>(TUNGSTEN_SOURCE_DIR "/assets", true));
+    vfs.Mount("res", "compiled_materials", 10, std::make_shared<PhysicalMount>(TUNGSTEN_COMPILED_MATERIALS_DIR, true));
     RenderContext render;
     RenderConfig cfg;
     cfg.headless = true;
@@ -76,9 +45,9 @@ int main() {
     CHECK(render.Initialize(cfg));
 
     MaterialManager materials;
-    CHECK(materials.Initialize(render.GetEngine()));
+    CHECK(materials.Initialize(render.GetEngine(), &vfs));
 
-    auto pbrMatc = materials.LoadPrecompiled("StandardPBR", ResolveFilamat("standard_pbr.filamat"), true);
+    auto pbrMatc = materials.LoadPrecompiled("StandardPBR", "res://compiled_materials/standard_pbr.filamat", true);
     CHECK(pbrMatc.IsValid());
     auto pbrJit = materials.BuildStandardPBRRuntime("StandardPBR_Runtime");
     CHECK(pbrJit.IsValid());
@@ -93,14 +62,56 @@ int main() {
     CHECK(boxMesh.IsValid() && sphereMesh.IsValid() && capsuleMesh.IsValid());
 
     GltfLoader gltf;
-    CHECK(gltf.Initialize(render.GetEngine()));
-    auto crateModel = gltf.LoadModel(ResolveAsset("models/wooden_crate.glb"));
-    auto beaconModel = gltf.LoadModel(ResolveAsset("models/beacon_monument.glb"));
+    CHECK(gltf.Initialize(render.GetEngine(), &vfs));
+    auto crateModel = gltf.LoadModel("res://models/wooden_crate.glb");
+    auto beaconModel = gltf.LoadModel("res://models/beacon_monument.glb");
     CHECK(crateModel.IsValid() && beaconModel.IsValid());
 
+    // Exercise external buffers through a memory-only prefix, including escaped URI characters.
+    vfs.Mount("res", "external", 10, std::make_shared<MemoryMount>());
+    CHECK(vfs.CreateDirectories("res://external/mesh"));
+    const float geometry[] = {
+        -1, -1, 0, 1, -1, 0, 0, 1, 0, // Positions
+        0, 0, 1, 0, 0.5f, 1           // Texture coordinates
+    };
+    constexpr uint8_t pixelPng[] = {
+        0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d,
+        0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+        0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4, 0x89, 0x00, 0x00, 0x00,
+        0x0d, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0xf8, 0xef, 0xe0, 0xf0,
+        0x1f, 0x00, 0x06, 0x40, 0x02, 0x7f, 0x56, 0xa4, 0x2f, 0x25, 0x00, 0x00,
+        0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+    };
+    constexpr auto externalGltf = R"({
+        "asset":{"version":"2.0"},
+        "buffers":[{"uri":"../triangle%20data.bin","byteLength":60}],
+        "bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":36,"target":34962},
+                       {"buffer":0,"byteOffset":36,"byteLength":24,"target":34962}],
+        "accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3",
+                      "min":[-1,-1,0],"max":[1,1,0]},
+                     {"bufferView":1,"componentType":5126,"count":3,"type":"VEC2"}],
+        "images":[{"uri":"pixel.png"}],
+        "textures":[{"source":0}],
+        "materials":[{"pbrMetallicRoughness":{"baseColorTexture":{"index":0}}}],
+        "meshes":[{"primitives":[{"attributes":{"POSITION":0,"TEXCOORD_0":1},"material":0}]}],
+        "nodes":[{"mesh":0}],"scenes":[{"nodes":[0]}],"scene":0
+    })";
+    CHECK(vfs.WriteAllText("res://external/mesh/triangle.gltf", externalGltf));
+    CHECK(vfs.WriteAllBytes("res://external/triangle data.bin",
+                            {reinterpret_cast<const uint8_t*>(geometry), sizeof(geometry)}));
+    CHECK(vfs.WriteAllBytes("res://external/mesh/pixel.png", pixelPng));
+    auto externalModel = gltf.LoadModel("res://external/mesh/./triangle.gltf");
+    CHECK(externalModel.IsValid() && externalModel->path == "res://external/mesh/triangle.gltf");
+    auto* externalInstance = gltf.CreateInstance(externalModel, nullptr, false, false, false);
+    CHECK(externalInstance);
+    gltf.DestroyInstance(externalInstance);
+    CHECK(vfs.Remove("res://external/triangle data.bin"));
+    CHECK(!gltf.CreateInstance(externalModel, nullptr, false, false, false));
+    externalModel.Reset();
+
     EnvironmentSystem env;
-    CHECK(env.Initialize(render.GetEngine()));
-    CHECK(env.LoadKtxDirectory(ResolveAsset("ibl"), render.GetScene()));
+    CHECK(env.Initialize(render.GetEngine(), &vfs));
+    CHECK(env.LoadKtxDirectory("res://ibl", render.GetScene()));
     CHECK(env.HasIBL() && env.HasSkybox());
 
     DebugDraw debugDraw;

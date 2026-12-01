@@ -32,6 +32,35 @@ namespace {
 
 constexpr size_t kMaxEditorLogEntries = 500;
 
+std::string ResolveSceneArgument(const VirtualFileSystem& vfs, const std::string& argument) {
+    if (const auto path = NormalizeVirtualPath(argument)) {
+        return *path;
+    }
+    if (argument.find(':') != argument.npos) {
+        return {};
+    }
+    const std::string projectPath = ProjectAssetPath(argument);
+    if (vfs.Exists(projectPath)) {
+        return projectPath;
+    }
+
+    // Accept native paths for existing callers when they refer to a mounted project or user file.
+    std::error_code ec;
+    const auto absolute = std::filesystem::absolute(argument, ec).lexically_normal();
+    if (!ec) {
+        for (const std::string_view root : {"res://", "user://"}) {
+            if (const auto physical = vfs.ResolvePhysicalPath(root)) {
+                const auto relative = absolute.lexically_relative(*physical);
+                const auto path = JoinVirtualPath(root, relative.generic_string());
+                if (!relative.empty() && path && vfs.Exists(*path)) {
+                    return *path;
+                }
+            }
+        }
+    }
+    return projectPath;
+}
+
 class TungstenEditorApp final : public Application {
 public:
     explicit TungstenEditorApp(std::string initialScenePath)
@@ -57,8 +86,9 @@ protected:
 
         SetupPlayInputBindings();
 
-        m_hotReloader.BindSubsystems(&m_materials, &m_gltf, &m_audio);
+        m_hotReloader.BindSubsystems(&m_materials, &m_gltf, &m_audio, &m_vfs);
         m_hotReloader.WatchDirectory(ResolveAssetPath("materials"), true);
+        m_hotReloader.WatchDirectory("res://compiled_materials", true);
         m_hotReloader.WatchDirectory(ResolveAssetPath("models"), true);
         m_hotReloader.WatchDirectory(ResolveAssetPath("audio"), true);
         m_hotReloader.SetEventCallback([this](const HotReloadEvent& evt) {
@@ -75,12 +105,13 @@ protected:
 
         const SceneAssetContext assetCtx = BuildAssetContext();
         const std::string defaultScene = ResolveAssetPath("scenes/default_playground.scene.json");
-        const std::string targetScene = !m_initialScenePath.empty() ? m_initialScenePath : defaultScene;
+        const std::string targetScene = m_initialScenePath.empty()
+            ? defaultScene : ResolveSceneArgument(m_vfs, m_initialScenePath);
 
         std::string loadErr;
-        if (!targetScene.empty() && std::filesystem::exists(targetScene) &&
+        if ((m_vfs.Exists(targetScene) || !m_initialScenePath.empty()) &&
             m_session.OpenScene(targetScene, m_world, assetCtx, &loadErr)) {
-            m_statusBanner = "Loaded " + std::filesystem::path(targetScene).filename().string();
+            m_statusBanner = "Loaded " + VirtualPathFilename(targetScene);
             m_statusIsError = false;
             m_statusTimer = 3.0f;
         } else {
@@ -311,7 +342,7 @@ private:
         ctx.env = &m_env;
         ctx.filamentScene = m_render.GetScene();
         ctx.physics = &m_physics;
-        ctx.assetRoot = ResolveAssetPath("");
+        ctx.vfs = &m_vfs;
         ctx.defaultPbrMaterial = m_pbrMaterial;
         return ctx;
     }
@@ -503,7 +534,7 @@ private:
                 m_panelState.fileModalSaveMode = true;
                 m_panelState.showFileModal = true;
             } else if (m_session.SaveScene("", m_world, assetCtx, &err)) {
-                SetStatus("Saved " + std::filesystem::path(m_session.GetCurrentScenePath()).filename().string(), false);
+                SetStatus("Saved " + VirtualPathFilename(m_session.GetCurrentScenePath()), false);
             } else {
                 SetStatus(err, true);
             }
@@ -512,8 +543,9 @@ private:
         if (actions.requestSaveAsDialog) {
             m_panelState.fileModalSaveMode = true;
             if (!m_session.GetCurrentScenePath().empty()) {
+                m_panelState.fileModalUseUserRoot = m_session.GetCurrentScenePath().starts_with("user://");
                 std::snprintf(m_panelState.fileModalNameBuf, sizeof(m_panelState.fileModalNameBuf), "%s",
-                              std::filesystem::path(m_session.GetCurrentScenePath()).filename().string().c_str());
+                              VirtualPathFilename(m_session.GetCurrentScenePath()).c_str());
             }
             m_panelState.showFileModal = true;
         }
@@ -524,7 +556,7 @@ private:
                 SyncPlayBindingsFromWorld();
                 SetSimulationPaused(true);
                 m_sceneMutatedThisFrame = true;
-                SetStatus("Opened " + std::filesystem::path(actions.openScenePath).filename().string(), false);
+                SetStatus("Opened " + VirtualPathFilename(actions.openScenePath), false);
             } else {
                 SetStatus(err, true);
             }
@@ -532,7 +564,7 @@ private:
 
         if (!actions.saveScenePath.empty()) {
             if (m_session.SaveScene(actions.saveScenePath, m_world, assetCtx, &err)) {
-                SetStatus("Saved " + std::filesystem::path(actions.saveScenePath).filename().string(), false);
+                SetStatus("Saved " + VirtualPathFilename(actions.saveScenePath), false);
             } else {
                 SetStatus(err, true);
             }
@@ -583,7 +615,7 @@ private:
 
         if (!actions.reloadFilePath.empty()) {
             if (m_hotReloader.ForceReloadFile(actions.reloadFilePath, &err)) {
-                SetStatus("Reloaded " + std::filesystem::path(actions.reloadFilePath).filename().string(), false);
+                SetStatus("Reloaded " + VirtualPathFilename(actions.reloadFilePath), false);
                 m_sceneMutatedThisFrame = true;
             } else {
                 SetStatus(err, true);
@@ -604,7 +636,7 @@ private:
             m_session.CreateGltfEntity(m_world, assetCtx, actions.spawnGltfPath, Vec3{0.0f, 1.0f, 0.0f});
             m_hotReloader.WatchFile(actions.spawnGltfPath, HotReloadAssetType::GltfModel);
             m_sceneMutatedThisFrame = true;
-            SetStatus("Spawned " + std::filesystem::path(actions.spawnGltfPath).filename().string(), false);
+            SetStatus("Spawned " + VirtualPathFilename(actions.spawnGltfPath), false);
         }
 
         if (!actions.previewAudioPath.empty()) {
@@ -619,8 +651,9 @@ private:
         if (!actions.applyMaterialPath.empty()) {
             const Entity sel = m_session.GetSelectedEntity();
             if (sel != NullEntity && m_world.HasComponent<MeshComponent>(sel)) {
-                const std::string ext = std::filesystem::path(actions.applyMaterialPath).extension().string();
-                const std::string key = std::filesystem::path(actions.applyMaterialPath).stem().string();
+                const std::string ext = VirtualPathExtension(actions.applyMaterialPath);
+                std::string key = VirtualPathFilename(actions.applyMaterialPath);
+                key.resize(key.size() - ext.size());
                 AssetHandle<MaterialAsset> mat;
                 if (ext == ".mat") {
                     mat = m_materials.LoadFromMatFile(key, actions.applyMaterialPath, true, &err);
@@ -708,15 +741,16 @@ int main(int argc, char** argv) {
     if (!ParseCommandLine(static_cast<int>(filteredArgs.size()), filteredArgs.data(), config, showHelp, parseError)) {
         std::cerr << "Argument error: " << parseError << "\n";
         PrintCommandLineUsage(argv[0]);
-        std::cerr << "  --scene <path>                Open scene JSON file on startup\n";
+        std::cerr << "  --scene <path>                Open a res:// or user:// scene on startup\n";
         return 1;
     }
     if (showHelp) {
         PrintCommandLineUsage(argv[0]);
-        std::cout << "  --scene <path>                Open scene JSON file on startup\n";
+        std::cout << "  --scene <path>                Open a res:// or user:// scene on startup\n";
         return 0;
     }
 
+    config.uiSettingsPath = "user://editor/imgui.ini";
     TungstenEditorApp app(std::move(scenePath));
     if (!app.Initialize(config)) {
         return 1;

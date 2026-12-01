@@ -20,12 +20,13 @@ class MaterialManager;
 struct MaterialAsset;
 class MeshManager;
 class PhysicsWorld;
+class VirtualFileSystem;
 class World;
 
 struct SceneMetadata {
     uint32_t schemaVersion = 1;
     std::string name = "Untitled Scene";
-    std::string iblDirectory = "ibl";
+    std::string iblDirectory = "res://ibl";
     float indirectIntensity = 30000.0f;
     Vec4 clearColor{0.05f, 0.07f, 0.11f, 1.0f};
     Vec3 gravity{0.0f, -9.81f, 0.0f};
@@ -39,7 +40,7 @@ struct SceneAssetContext {
     EnvironmentSystem* env = nullptr;
     filament::Scene* filamentScene = nullptr;
     PhysicsWorld* physics = nullptr;
-    std::string assetRoot;
+    VirtualFileSystem* vfs = nullptr;
     AssetHandle<MaterialAsset> defaultPbrMaterial;
 };
 

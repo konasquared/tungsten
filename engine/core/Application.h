@@ -4,6 +4,7 @@
 #include "engine/core/AssetHandle.h"
 #include "engine/core/Time.h"
 #include "engine/core/Types.h"
+#include "engine/core/Vfs.h"
 #include "engine/ecs/World.h"
 #include "engine/physics/PhysicsWorld.h"
 #include "engine/platform/Input.h"
@@ -41,6 +42,7 @@ struct AppConfig {
     std::string assetRoot;
     bool vsync = true;
     uint32_t maxFps = 0;
+    std::string uiSettingsPath = "user://imgui.ini";
 };
 
 bool ParseCommandLine(
@@ -96,6 +98,7 @@ protected:
     bool LoadDefaultMaterials();
 
     AppConfig m_config;
+    VirtualFileSystem m_vfs;
     Window m_window;
     Input m_input;
     RenderContext m_render;
@@ -127,7 +130,6 @@ protected:
     bool m_autoCameraUpdate = true;
     bool m_initialized = false;
     bool m_quitRequested = false;
-    std::string m_resolvedAssetRoot;
 };
 
 } // namespace tungsten

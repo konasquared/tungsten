@@ -1,17 +1,17 @@
 #include "engine/render/MaterialManager.h"
 
 #include "engine/core/Log.h"
+#include "engine/core/Vfs.h"
 
 #include <filamat/MaterialBuilder.h>
 #include <filament-matp/Config.h>
 #include <filament-matp/MaterialParser.h>
 #include <filament/Engine.h>
 #include <filament/Material.h>
-#include <utils/Path.h>
 
+#include <cctype>
 #include <cstring>
-#include <filesystem>
-#include <fstream>
+#include <limits>
 #include <memory>
 #include <vector>
 
@@ -37,53 +37,69 @@ public:
     std::string toPIISafeString() const noexcept override { return ""; }
 };
 
-bool PathsEqual(const std::string& a, const std::string& b) {
-    if (a.empty() || b.empty()) {
+bool ReadMaterialSource(
+    const VirtualFileSystem& vfs, const std::string& path, std::string& output,
+    std::string* outError, size_t depth = 0) {
+    if (depth > 30) {
+        if (outError) *outError = "Material include depth exceeded at " + path;
         return false;
     }
-    if (a == b) {
-        return true;
+    const auto source = vfs.ReadAllText(path);
+    if (!source) {
+        if (outError) *outError = "Failed to read material file: " + path;
+        return false;
     }
-    std::error_code ec1;
-    std::error_code ec2;
-    const auto pa = std::filesystem::weakly_canonical(a, ec1);
-    const auto pb = std::filesystem::weakly_canonical(b, ec2);
-    if (!ec1 && !ec2) {
-        return pa == pb;
-    }
-    return std::filesystem::path(a).lexically_normal() == std::filesystem::path(b).lexically_normal();
-}
 
-bool ReadBinaryFile(const std::string& path, std::vector<uint8_t>& outBytes) {
-    std::ifstream file(path, std::ios::binary | std::ios::ate);
-    if (!file.is_open()) {
-        return false;
+    const std::string_view text = *source;
+    size_t copied = 0;
+    for (size_t cursor = 0; cursor < text.size();) {
+        const size_t token = text.find_first_of("/#\"", cursor);
+        if (token == text.npos) {
+            break;
+        }
+        cursor = token + 1;
+        const auto rest = text.substr(token);
+        if (rest.starts_with("//") || rest.starts_with("/*")) {
+            const bool block = rest[1] == '*';
+            const auto end = text.find(block ? "*/" : "\n", token + 2);
+            cursor = end == text.npos ? text.size() : end + (block ? 2 : 1);
+        } else if (text[token] == '"') {
+            while (cursor < text.size()) {
+                const char ch = text[cursor++];
+                if (ch == '"') break;
+                if (ch == '\\' && cursor < text.size()) ++cursor;
+            }
+        } else if (text[token] == '#') {
+            auto skipWhitespace = [&] {
+                while (cursor < text.size() && std::isspace(static_cast<unsigned char>(text[cursor]))) {
+                    ++cursor;
+                }
+            };
+            skipWhitespace();
+            if (!text.substr(cursor).starts_with("include")) {
+                continue;
+            }
+            cursor += std::string_view("include").size();
+            skipWhitespace();
+            if (cursor == text.size() || text[cursor] != '"') {
+                continue;
+            }
+            const auto end = text.find('"', ++cursor);
+            const auto parent = VirtualPathParent(path);
+            const auto include = end != text.npos && parent
+                ? JoinVirtualPath(*parent, text.substr(cursor, end - cursor)) : std::nullopt;
+            if (!include) {
+                if (outError) *outError = "Invalid material include in " + path;
+                return false;
+            }
+            output.append(text.substr(copied, token - copied));
+            if (!ReadMaterialSource(vfs, *include, output, outError, depth + 1)) {
+                return false;
+            }
+            copied = cursor = end + 1;
+        }
     }
-    const std::streamsize size = file.tellg();
-    if (size <= 0) {
-        return false;
-    }
-    outBytes.resize(static_cast<size_t>(size));
-    file.seekg(0, std::ios::beg);
-    return file.read(reinterpret_cast<char*>(outBytes.data()), size).good();
-}
-
-bool ReadTextBuffer(const std::string& path, std::unique_ptr<const char[]>& outBuffer, ssize_t& outSize) {
-    std::ifstream file(path, std::ios::binary | std::ios::ate);
-    if (!file.is_open()) {
-        return false;
-    }
-    const std::streamsize sz = file.tellg();
-    if (sz <= 0) {
-        return false;
-    }
-    auto buf = std::make_unique<char[]>(static_cast<size_t>(sz));
-    file.seekg(0, std::ios::beg);
-    if (!file.read(buf.get(), sz)) {
-        return false;
-    }
-    outBuffer = std::move(buf);
-    outSize = static_cast<ssize_t>(sz);
+    output.append(text.substr(copied));
     return true;
 }
 
@@ -93,11 +109,12 @@ MaterialManager::~MaterialManager() {
     Shutdown();
 }
 
-bool MaterialManager::Initialize(filament::Engine* engine) {
-    if (!engine) {
+bool MaterialManager::Initialize(filament::Engine* engine, VirtualFileSystem* vfs) {
+    if (!engine || !vfs) {
         return false;
     }
     m_engine = engine;
+    m_vfs = vfs;
     if (!m_filamatInitialized) {
         filamat::MaterialBuilder::init();
         m_filamatInitialized = true;
@@ -119,32 +136,35 @@ void MaterialManager::Shutdown() {
         m_filamatInitialized = false;
     }
     m_engine = nullptr;
+    m_vfs = nullptr;
 }
 
 AssetHandle<MaterialAsset> MaterialManager::LoadPrecompiled(std::string_view key,
                                                             const std::string& filamatPath,
                                                             bool isPbr) {
-    if (!m_engine) {
+    const auto path = NormalizeVirtualPath(filamatPath);
+    if (!m_engine || !path) {
         return {};
     }
-    return m_registry.Load(key, [this, &filamatPath, isPbr](std::string_view k) -> std::unique_ptr<MaterialAsset> {
-        std::vector<uint8_t> bytes;
-        if (!ReadBinaryFile(filamatPath, bytes)) {
-            TUNGSTEN_LOG_ERROR("Material", "Failed to read .filamat file: {}", filamatPath);
+    const std::string_view resolvedKey = key.empty() ? std::string_view(*path) : key;
+    return m_registry.Load(resolvedKey, [this, &path, isPbr](std::string_view k) -> std::unique_ptr<MaterialAsset> {
+        const auto bytes = m_vfs->ReadAllBytes(*path);
+        if (!bytes || bytes->empty()) {
+            TUNGSTEN_LOG_ERROR("Material", "Failed to read .filamat file: {}", *path);
             return nullptr;
         }
         filament::Material* mat = filament::Material::Builder()
-                                      .package(bytes.data(), bytes.size())
+                                      .package(bytes->data(), bytes->size())
                                       .build(*m_engine);
         if (!mat) {
-            TUNGSTEN_LOG_ERROR("Material", "Failed to build Material from {}", filamatPath);
+            TUNGSTEN_LOG_ERROR("Material", "Failed to build Material from {}", *path);
             return nullptr;
         }
         auto asset = std::make_unique<MaterialAsset>();
         asset->name = std::string(k);
         asset->material = mat;
         asset->isPbr = isPbr;
-        asset->sourcePath = filamatPath;
+        asset->sourcePath = *path;
         asset->isMatSource = false;
         return asset;
     });
@@ -158,33 +178,20 @@ filament::Material* MaterialManager::CompileMatFile(const std::string& matPath, 
         return nullptr;
     }
 
-    std::unique_ptr<const char[]> buffer;
-    ssize_t size = 0;
-    if (!ReadTextBuffer(matPath, buffer, size)) {
-        if (outError) {
-            *outError = "Failed to read material file: " + matPath;
-        }
+    std::string source;
+    if (!ReadMaterialSource(*m_vfs, matPath, source, outError)) {
         return nullptr;
     }
-
+    if (source.empty() || source.size() > static_cast<size_t>(std::numeric_limits<ssize_t>::max())) {
+        if (outError) *outError = "Invalid material source size: " + matPath;
+        return nullptr;
+    }
+    ssize_t size = static_cast<ssize_t>(source.size());
+    auto sourceBuffer = std::make_unique<char[]>(source.size());
+    std::memcpy(sourceBuffer.get(), source.data(), source.size());
+    std::unique_ptr<const char[]> buffer = std::move(sourceBuffer);
     RuntimeMatConfig cfg;
     matp::MaterialParser parser;
-    const utils::Path absPath = utils::Path(matPath).getAbsolutePath();
-
-    auto [incStatus, resolved] = parser.resolveIncludes(buffer, size, absPath, false, false);
-    if (!incStatus.isOk()) {
-        if (outError) {
-            *outError = std::string(incStatus.getMessage());
-        }
-        return nullptr;
-    }
-
-    size = static_cast<ssize_t>(resolved.size());
-    if (size > 0) {
-        auto resolvedBuf = std::make_unique<char[]>(static_cast<size_t>(size));
-        std::memcpy(resolvedBuf.get(), resolved.c_str(), static_cast<size_t>(size));
-        buffer = std::move(resolvedBuf);
-    }
 
     utils::Status subStatus = parser.processTemplateSubstitutions(cfg, size, buffer);
     if (!subStatus.isOk()) {
@@ -225,23 +232,24 @@ AssetHandle<MaterialAsset> MaterialManager::LoadFromMatFile(
     const std::string& matPath,
     bool isPbr,
     std::string* outError) {
-    if (!m_engine || matPath.empty()) {
+    const auto path = NormalizeVirtualPath(matPath);
+    if (!m_engine || !path) {
         return {};
     }
 
-    const std::string resolvedKey = key.empty() ? matPath : std::string(key);
-    return m_registry.Load(resolvedKey, [this, &matPath, isPbr, outError](std::string_view k) -> std::unique_ptr<MaterialAsset> {
-        filament::Material* mat = CompileMatFile(matPath, outError);
+    const std::string resolvedKey = key.empty() ? *path : std::string(key);
+    return m_registry.Load(resolvedKey, [this, &path, isPbr, outError](std::string_view k) -> std::unique_ptr<MaterialAsset> {
+        filament::Material* mat = CompileMatFile(*path, outError);
         if (!mat) {
             TUNGSTEN_LOG_ERROR("Material", "Failed to compile .mat '{}': {}",
-                               matPath, outError ? *outError : "unknown error");
+                               *path, outError ? *outError : "unknown error");
             return nullptr;
         }
         auto asset = std::make_unique<MaterialAsset>();
         asset->name = std::string(k);
         asset->material = mat;
         asset->isPbr = isPbr;
-        asset->sourcePath = matPath;
+        asset->sourcePath = *path;
         asset->isMatSource = true;
         return asset;
     });
@@ -345,15 +353,16 @@ AssetHandle<MaterialAsset> MaterialManager::BuildDebugLineRuntime(std::string_vi
 
 bool MaterialManager::ReloadFromFilamat(const AssetHandle<MaterialAsset>& handle,
                                         const std::string& filamatPath) {
-    if (!m_engine || !handle.IsValid()) {
+    const auto path = NormalizeVirtualPath(filamatPath);
+    if (!m_engine || !handle.IsValid() || !path) {
         return false;
     }
-    std::vector<uint8_t> bytes;
-    if (!ReadBinaryFile(filamatPath, bytes)) {
+    const auto bytes = m_vfs->ReadAllBytes(*path);
+    if (!bytes || bytes->empty()) {
         return false;
     }
     filament::Material* mat = filament::Material::Builder()
-                                  .package(bytes.data(), bytes.size())
+                                  .package(bytes->data(), bytes->size())
                                   .build(*m_engine);
     if (!mat) {
         return false;
@@ -363,7 +372,7 @@ bool MaterialManager::ReloadFromFilamat(const AssetHandle<MaterialAsset>& handle
     replacement->name = oldAsset->name;
     replacement->material = mat;
     replacement->isPbr = oldAsset->isPbr;
-    replacement->sourcePath = oldAsset->sourcePath.empty() ? filamatPath : oldAsset->sourcePath;
+    replacement->sourcePath = oldAsset->sourcePath.empty() ? *path : oldAsset->sourcePath;
     replacement->isMatSource = oldAsset->isMatSource;
     replacement->version = oldAsset->version + 1;
 
@@ -378,14 +387,15 @@ bool MaterialManager::ReloadFromMatFile(
     const AssetHandle<MaterialAsset>& handle,
     const std::string& matPath,
     std::string* outError) {
-    if (!m_engine || !handle.IsValid()) {
+    const auto path = NormalizeVirtualPath(matPath);
+    if (!m_engine || !handle.IsValid() || !path) {
         if (outError) {
-            *outError = "Invalid material handle or uninitialized MaterialManager";
+            *outError = "Invalid material path, handle, or uninitialized MaterialManager";
         }
         return false;
     }
 
-    filament::Material* mat = CompileMatFile(matPath, outError);
+    filament::Material* mat = CompileMatFile(*path, outError);
     if (!mat) {
         return false;
     }
@@ -395,7 +405,7 @@ bool MaterialManager::ReloadFromMatFile(
     replacement->name = oldAsset->name;
     replacement->material = mat;
     replacement->isPbr = mat->hasParameter("baseColor") && mat->hasParameter("roughness");
-    replacement->sourcePath = matPath;
+    replacement->sourcePath = *path;
     replacement->isMatSource = true;
     replacement->version = oldAsset->version + 1;
 
@@ -407,10 +417,11 @@ bool MaterialManager::ReloadFromMatFile(
 }
 
 bool MaterialManager::ReloadByPath(const std::string& path, std::string* outError) {
+    const auto normalized = NormalizeVirtualPath(path);
     std::vector<AssetHandle<MaterialAsset>> matching;
     m_registry.ForEachHandle([&](const AssetHandle<MaterialAsset>& handle) {
         const MaterialAsset* asset = handle.Get();
-        if (asset && PathsEqual(asset->sourcePath, path)) {
+        if (asset && normalized && asset->sourcePath == *normalized) {
             matching.push_back(handle);
         }
     });
@@ -423,7 +434,7 @@ bool MaterialManager::ReloadByPath(const std::string& path, std::string* outErro
     }
 
     bool allOk = true;
-    const std::string ext = std::filesystem::path(path).extension().string();
+    const std::string ext = VirtualPathExtension(path);
     for (const auto& handle : matching) {
         if (ext == ".mat" || handle->isMatSource) {
             if (!ReloadFromMatFile(handle, path, outError)) {
@@ -446,7 +457,7 @@ void MaterialManager::SetSourcePath(
     const std::string& sourcePath,
     bool isMatSource) {
     if (MaterialAsset* asset = handle.Get()) {
-        asset->sourcePath = sourcePath;
+        asset->sourcePath = NormalizeVirtualPath(sourcePath).value_or("");
         asset->isMatSource = isMatSource;
     }
 }

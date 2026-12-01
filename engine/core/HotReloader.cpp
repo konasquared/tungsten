@@ -2,6 +2,7 @@
 
 #include "engine/audio/AudioEngine.h"
 #include "engine/core/Log.h"
+#include "engine/core/Vfs.h"
 #include "engine/render/GltfLoader.h"
 #include "engine/render/MaterialManager.h"
 
@@ -15,20 +16,11 @@ namespace {
 constexpr size_t kMaxHotReloadEvents = 256;
 
 std::string ToLowerExt(const std::string& path) {
-    std::string ext = std::filesystem::path(path).extension().string();
+    std::string ext = VirtualPathExtension(path);
     for (char& ch : ext) {
         ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
     }
     return ext;
-}
-
-std::string NormalizePath(const std::string& path) {
-    std::error_code ec;
-    const auto can = std::filesystem::weakly_canonical(path, ec);
-    if (!ec) {
-        return can.string();
-    }
-    return std::filesystem::path(path).lexically_normal().string();
 }
 
 } // namespace
@@ -47,7 +39,8 @@ HotReloadAssetType AssetHotReloader::InferAssetType(const std::string& path) {
     return HotReloadAssetType::Unknown;
 }
 
-void AssetHotReloader::BindSubsystems(MaterialManager* materials, GltfLoader* gltf, AudioEngine* audio) {
+void AssetHotReloader::BindSubsystems(MaterialManager* materials, GltfLoader* gltf, AudioEngine* audio, VirtualFileSystem* vfs) {
+    m_vfs = vfs;
     m_materials = materials;
     m_gltf = gltf;
     m_audio = audio;
@@ -62,30 +55,22 @@ void AssetHotReloader::ClearWatches() {
     m_watchedFiles.clear();
 }
 
-bool AssetHotReloader::TryStatFile(
-    const std::string& path,
-    std::filesystem::file_time_type& outTime,
-    uintmax_t& outSize) const {
-    std::error_code ec;
-    if (!std::filesystem::exists(path, ec) || !std::filesystem::is_regular_file(path, ec)) {
+bool AssetHotReloader::TryStatFile(const std::string& path, int64_t& outTime, uint64_t& outSize) const {
+    const auto stat = m_vfs ? m_vfs->Stat(path) : VfsStat{};
+    if (!stat.exists || stat.isDirectory) {
         return false;
     }
-    outTime = std::filesystem::last_write_time(path, ec);
-    if (ec) {
-        return false;
-    }
-    outSize = std::filesystem::file_size(path, ec);
-    if (ec) {
-        outSize = 0;
-    }
+    outTime = stat.lastWriteTimeNs;
+    outSize = stat.sizeBytes;
     return true;
 }
 
 void AssetHotReloader::WatchFile(const std::string& path, HotReloadAssetType type) {
-    if (path.empty()) {
+    const auto normalized = NormalizeVirtualPath(path);
+    if (!normalized) {
         return;
     }
-    const std::string norm = NormalizePath(path);
+    const auto& norm = *normalized;
     const HotReloadAssetType resolvedType =
         (type == HotReloadAssetType::Unknown) ? InferAssetType(norm) : type;
     if (resolvedType == HotReloadAssetType::Unknown) {
@@ -106,39 +91,22 @@ void AssetHotReloader::WatchFile(const std::string& path, HotReloadAssetType typ
 }
 
 void AssetHotReloader::ScanDirectory(const WatchedDirectory& dir) {
-    std::error_code ec;
-    if (!std::filesystem::exists(dir.path, ec) || !std::filesystem::is_directory(dir.path, ec)) {
+    if (!m_vfs) {
         return;
     }
-
-    auto processEntry = [&](const std::filesystem::directory_entry& de) {
-        std::error_code fec;
-        if (!de.is_regular_file(fec)) {
-            return;
-        }
-        const std::string p = de.path().string();
-        const HotReloadAssetType type = InferAssetType(p);
-        if (type != HotReloadAssetType::Unknown) {
-            WatchFile(p, type);
-        }
-    };
-
-    if (dir.recursive) {
-        for (const auto& de : std::filesystem::recursive_directory_iterator(dir.path, ec)) {
-            processEntry(de);
-        }
-    } else {
-        for (const auto& de : std::filesystem::directory_iterator(dir.path, ec)) {
-            processEntry(de);
+    for (const auto& entry : m_vfs->ListDir(dir.path, dir.recursive)) {
+        if (!entry.isDirectory) {
+            WatchFile(entry.virtualPath);
         }
     }
 }
 
 void AssetHotReloader::WatchDirectory(const std::string& directory, bool recursive) {
-    if (directory.empty()) {
+    const auto normalized = NormalizeVirtualPath(directory);
+    if (!normalized) {
         return;
     }
-    const std::string norm = NormalizePath(directory);
+    const auto& norm = *normalized;
     for (const auto& wd : m_watchedDirs) {
         if (wd.path == norm) {
             return;
@@ -172,7 +140,7 @@ void AssetHotReloader::RecordEvent(
 }
 
 bool AssetHotReloader::ForceReloadFile(const std::string& path, std::string* outError) {
-    const std::string norm = NormalizePath(path);
+    const std::string norm = NormalizeVirtualPath(path).value_or(path);
     const HotReloadAssetType type = InferAssetType(norm);
     std::string err;
     bool ok = false;
@@ -213,7 +181,7 @@ bool AssetHotReloader::ForceReloadFile(const std::string& path, std::string* out
     }
 
     if (ok) {
-        const std::string msg = "Reloaded " + std::filesystem::path(norm).filename().string();
+        const std::string msg = "Reloaded " + VirtualPathFilename(norm);
         TUNGSTEN_LOG_INFO("HotReload", "{}", msg);
         RecordEvent(norm, type, true, msg);
     } else {
@@ -257,8 +225,8 @@ size_t AssetHotReloader::Poll(float deltaSeconds) {
 
     std::vector<std::string> changedPaths;
     for (auto& wf : m_watchedFiles) {
-        std::filesystem::file_time_type curTime{};
-        uintmax_t curSize = 0;
+        int64_t curTime{};
+        uint64_t curSize = 0;
         if (!TryStatFile(wf.path, curTime, curSize)) {
             continue;
         }

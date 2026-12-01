@@ -1,4 +1,5 @@
 #include "engine/audio/AudioEngine.h"
+#include "engine/core/Vfs.h"
 #include "engine/core/Math.h"
 #include "engine/ecs/Components.h"
 #include "engine/ecs/SceneSerializer.h"
@@ -18,7 +19,6 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
-#include <filesystem>
 #include <string>
 #include <vector>
 
@@ -40,21 +40,6 @@ bool Near(float a, float b, float eps = 1e-3f) {
 
 bool NearVec3(const Vec3& a, const Vec3& b, float eps = 1e-3f) {
     return Near(a.x, b.x, eps) && Near(a.y, b.y, eps) && Near(a.z, b.z, eps);
-}
-
-std::string ResolveAsset(const std::string& rel) {
-    namespace fs = std::filesystem;
-    const fs::path p1 = fs::path("assets") / rel;
-    if (fs::exists(p1)) {
-        return p1.string();
-    }
-#ifdef TUNGSTEN_SOURCE_DIR
-    const fs::path p2 = fs::path(TUNGSTEN_SOURCE_DIR) / "assets" / rel;
-    if (fs::exists(p2)) {
-        return p2.string();
-    }
-#endif
-    return p1.string();
 }
 
 void TestPureEcsRoundTrip() {
@@ -120,15 +105,18 @@ void TestPureEcsRoundTrip() {
     const std::string jsonStr = SceneSerializer::SerializeToString(src, srcMeta);
     CHECK(!jsonStr.empty());
 
-    const std::filesystem::path tmpFile =
-        std::filesystem::temp_directory_path() / "tungsten_test_scene_roundtrip.scene.json";
+    VirtualFileSystem vfs;
+    vfs.Mount("user", "", 0, std::make_shared<MemoryMount>());
+    SceneAssetContext ctx;
+    ctx.vfs = &vfs;
+    constexpr auto path = "user://scenes/roundtrip.scene.json";
     std::string err;
-    CHECK(SceneSerializer::SaveToFile(tmpFile.string(), src, srcMeta, {}, &err));
+    CHECK(SceneSerializer::SaveToFile(path, src, srcMeta, ctx, &err));
 
     World dst;
     SceneMetadata dstMeta;
-    CHECK(SceneSerializer::LoadFromFile(tmpFile.string(), dst, dstMeta, {}, &err));
-    std::filesystem::remove(tmpFile);
+    CHECK(SceneSerializer::LoadFromFile(path, dst, dstMeta, ctx, &err));
+    CHECK(dstMeta.iblDirectory == "res://ibl");
 
     CHECK(dstMeta.name == srcMeta.name);
     CHECK(Near(dstMeta.indirectIntensity, 42000.0f));
@@ -166,6 +154,8 @@ void TestPureEcsRoundTrip() {
 }
 
 void TestFullHeadlessRoundTripAndPlaygroundLoad() {
+    VirtualFileSystem vfs;
+    vfs.Mount("res", "", 0, std::make_shared<PhysicalMount>(TUNGSTEN_SOURCE_DIR "/assets", true));
     RenderContext render;
     RenderConfig cfg;
     cfg.headless = true;
@@ -175,8 +165,8 @@ void TestFullHeadlessRoundTripAndPlaygroundLoad() {
     CHECK(render.Initialize(cfg));
 
     MaterialManager materials;
-    CHECK(materials.Initialize(render.GetEngine()));
-    auto pbrMat = materials.LoadFromMatFile("StandardPBR", ResolveAsset("materials/standard_pbr.mat"), true);
+    CHECK(materials.Initialize(render.GetEngine(), &vfs));
+    auto pbrMat = materials.LoadFromMatFile("StandardPBR", "res://materials/standard_pbr.mat", true);
     CHECK(pbrMat.IsValid());
 
     MeshManager meshes;
@@ -186,14 +176,15 @@ void TestFullHeadlessRoundTripAndPlaygroundLoad() {
     CHECK(boxMesh.IsValid() && sphereMesh.IsValid());
 
     GltfLoader gltf;
-    CHECK(gltf.Initialize(render.GetEngine()));
+    CHECK(gltf.Initialize(render.GetEngine(), &vfs));
 
     EnvironmentSystem env;
-    CHECK(env.Initialize(render.GetEngine()));
+    CHECK(env.Initialize(render.GetEngine(), &vfs));
 
     AudioEngine audio;
     AudioConfig acfg;
     acfg.preferNoDevice = true;
+    acfg.vfs = &vfs;
     CHECK(audio.Initialize(acfg));
 
     PhysicsWorld physics;
@@ -210,7 +201,7 @@ void TestFullHeadlessRoundTripAndPlaygroundLoad() {
     ctx.env = &env;
     ctx.filamentScene = render.GetScene();
     ctx.physics = &physics;
-    ctx.assetRoot = ResolveAsset("");
+    ctx.vfs = &vfs;
     ctx.defaultPbrMaterial = pbrMat;
 
     // 1. Load default_playground.scene.json and render it
@@ -218,7 +209,7 @@ void TestFullHeadlessRoundTripAndPlaygroundLoad() {
     SceneMetadata playgroundMeta;
     std::string err;
     CHECK(SceneSerializer::LoadFromFile(
-        ResolveAsset("scenes/default_playground.scene.json"),
+        "res://scenes/default_playground.scene.json",
         playgroundWorld,
         playgroundMeta,
         ctx,
@@ -230,6 +221,10 @@ void TestFullHeadlessRoundTripAndPlaygroundLoad() {
 
     // 2. Serialize, reset MeshManager to prove primitive reconstruction, deserialize, and render
     const std::string serialized = SceneSerializer::SerializeToString(playgroundWorld, playgroundMeta, ctx);
+    CHECK(playgroundMeta.iblDirectory == "res://ibl");
+    CHECK(serialized.find("res://models/") != std::string::npos);
+    CHECK(serialized.find("res://audio/") != std::string::npos);
+    CHECK(serialized.find("res://materials/") != std::string::npos);
     playgroundWorld.Clear();
     boxMesh.Reset();
     sphereMesh.Reset();

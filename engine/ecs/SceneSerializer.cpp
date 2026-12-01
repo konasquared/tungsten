@@ -3,6 +3,7 @@
 #include "engine/audio/AudioEngine.h"
 #include "engine/audio/AudioTypes.h"
 #include "engine/core/Log.h"
+#include "engine/core/Vfs.h"
 #include "engine/ecs/Components.h"
 #include "engine/ecs/TransformSystem.h"
 #include "engine/ecs/World.h"
@@ -17,8 +18,6 @@
 #include <algorithm>
 #include <cstdint>
 #include <filesystem>
-#include <fstream>
-#include <sstream>
 #include <unordered_map>
 #include <vector>
 
@@ -145,44 +144,18 @@ ColliderShapeType StringToColliderShape(const std::string& s) {
     return ColliderShapeType::Box;
 }
 
-std::string MakeRelativeAssetPath(const std::string& path, const std::string& assetRoot) {
-    if (path.empty() || assetRoot.empty()) {
-        return path;
-    }
-    namespace fs = std::filesystem;
-    std::error_code ec1;
-    std::error_code ec2;
-    const fs::path p = fs::weakly_canonical(path, ec1);
-    const fs::path root = fs::weakly_canonical(assetRoot, ec2);
-    if (ec1 || ec2) {
-        return path;
-    }
-    const fs::path rel = fs::relative(p, root, ec1);
-    if (ec1 || rel.empty()) {
-        return path;
-    }
-    const std::string relStr = rel.generic_string();
-    if (relStr.rfind("..", 0) == 0) {
-        return path;
-    }
-    return relStr;
-}
-
-std::string ResolveSceneAssetPath(const std::string& path, const std::string& assetRoot) {
-    if (path.empty()) {
+// Older callers without a VFS can still pass native scene filenames.
+std::string MountLegacyScenePath(VirtualFileSystem& vfs, const std::string& path, bool readOnly) {
+    if (path.empty() || path.find(':') != std::string::npos) {
         return {};
     }
-    namespace fs = std::filesystem;
-    const fs::path p(path);
-    if (p.is_absolute() || assetRoot.empty()) {
-        return path;
-    }
-    const fs::path joined = fs::path(assetRoot) / p;
     std::error_code ec;
-    if (fs::exists(joined, ec)) {
-        return joined.string();
+    const auto absolute = std::filesystem::absolute(path, ec).lexically_normal();
+    if (ec || !absolute.has_filename()) {
+        return {};
     }
-    return joined.string();
+    vfs.Mount("user", "", 0, std::make_shared<PhysicalMount>(absolute.parent_path(), readOnly));
+    return JoinVirtualPath("user://", absolute.filename().string()).value_or("");
 }
 
 void CollectEntitiesDFS(
@@ -206,7 +179,7 @@ std::string SceneSerializer::SerializeToString(
     root["schemaVersion"] = metadata.schemaVersion;
     root["scene"] = {
         {"name", metadata.name},
-        {"iblDirectory", MakeRelativeAssetPath(metadata.iblDirectory, ctx.assetRoot)},
+        {"iblDirectory", ProjectAssetPath(metadata.iblDirectory)},
         {"indirectIntensity", metadata.indirectIntensity},
         {"clearColor", Vec4ToJson(metadata.clearColor)},
         {"gravity", Vec3ToJson(metadata.gravity)}
@@ -287,7 +260,7 @@ std::string SceneSerializer::SerializeToString(
             if (const MaterialAsset* matPtr = mc->material.Get()) {
                 mj["materialKey"] = matPtr->name;
                 if (!matPtr->sourcePath.empty()) {
-                    mj["materialPath"] = MakeRelativeAssetPath(matPtr->sourcePath, ctx.assetRoot);
+                    mj["materialPath"] = ProjectAssetPath(matPtr->sourcePath);
                 }
             }
             mj["baseColor"] = Vec4ToJson(mc->baseColor);
@@ -304,7 +277,7 @@ std::string SceneSerializer::SerializeToString(
         if (const auto* gc = world.TryGetComponent<GltfInstanceComponent>(e)) {
             json gj;
             if (const GltfAsset* assetPtr = gc->asset.Get()) {
-                gj["path"] = MakeRelativeAssetPath(assetPtr->path, ctx.assetRoot);
+                gj["path"] = ProjectAssetPath(assetPtr->path);
             }
             gj["castShadows"] = gc->castShadows;
             gj["receiveShadows"] = gc->receiveShadows;
@@ -379,7 +352,7 @@ std::string SceneSerializer::SerializeToString(
         if (const auto* asc = world.TryGetComponent<AudioSourceComponent>(e)) {
             json aj;
             if (const AudioClip* clipPtr = asc->clip.Get()) {
-                aj["clipPath"] = MakeRelativeAssetPath(clipPtr->path, ctx.assetRoot);
+                aj["clipPath"] = ProjectAssetPath(clipPtr->path);
             }
             aj["spatial"] = asc->spatial;
             aj["loop"] = asc->loop;
@@ -412,37 +385,18 @@ bool SceneSerializer::SaveToFile(
     const SceneMetadata& metadata,
     const SceneAssetContext& ctx,
     std::string* outError) {
-    if (path.empty()) {
-        if (outError) {
-            *outError = "Scene path is empty";
-        }
-        return false;
+    VirtualFileSystem legacyVfs;
+    auto& vfs = ctx.vfs ? *ctx.vfs : legacyVfs;
+    const std::string target = ctx.vfs ? path : MountLegacyScenePath(vfs, path, false);
+    const auto parent = VirtualPathParent(target);
+    if (parent && vfs.CreateDirectories(*parent) &&
+        vfs.WriteAllText(target, SerializeToString(world, metadata, ctx))) {
+        return true;
     }
-
-    std::error_code ec;
-    const std::filesystem::path fsPath(path);
-    if (fsPath.has_parent_path()) {
-        std::filesystem::create_directories(fsPath.parent_path(), ec);
+    if (outError) {
+        *outError = "Failed to write scene file: " + path;
     }
-
-    std::ofstream out(path, std::ios::binary | std::ios::trunc);
-    if (!out.is_open()) {
-        if (outError) {
-            *outError = "Failed to open scene file for writing: " + path;
-        }
-        return false;
-    }
-
-    const std::string payload = SerializeToString(world, metadata, ctx);
-    out.write(payload.data(), static_cast<std::streamsize>(payload.size()));
-    out.flush();
-    if (!out.good()) {
-        if (outError) {
-            *outError = "Failed while writing scene file: " + path;
-        }
-        return false;
-    }
-    return true;
+    return false;
 }
 
 bool SceneSerializer::DeserializeFromString(
@@ -465,7 +419,7 @@ bool SceneSerializer::DeserializeFromString(
         if (root.contains("scene") && root["scene"].is_object()) {
             const json& sj = root["scene"];
             meta.name = sj.value("name", std::string("Untitled Scene"));
-            meta.iblDirectory = sj.value("iblDirectory", std::string("ibl"));
+            meta.iblDirectory = ProjectAssetPath(sj.value("iblDirectory", meta.iblDirectory));
             meta.indirectIntensity = sj.value("indirectIntensity", 30000.0f);
             if (sj.contains("clearColor")) {
                 meta.clearColor = JsonToVec4(sj["clearColor"], meta.clearColor);
@@ -561,8 +515,8 @@ bool SceneSerializer::DeserializeFromString(
                             mc.material = ctx.materials->Registry().FindByKey(matKey);
                         }
                         if (!mc.material.IsValid() && !matPath.empty()) {
-                            const std::string resolved = ResolveSceneAssetPath(matPath, ctx.assetRoot);
-                            const std::string ext = std::filesystem::path(resolved).extension().string();
+                            const std::string resolved = ProjectAssetPath(matPath);
+                            const std::string ext = VirtualPathExtension(resolved);
                             if (ext == ".mat") {
                                 mc.material = ctx.materials->LoadFromMatFile(matKey, resolved, true);
                             } else if (ext == ".filamat") {
@@ -585,7 +539,7 @@ bool SceneSerializer::DeserializeFromString(
                     gc.visible = gj.value("visible", true);
                     const std::string gltfPath = gj.value("path", std::string());
                     if (ctx.gltf && !gltfPath.empty()) {
-                        gc.asset = ctx.gltf->LoadModel(ResolveSceneAssetPath(gltfPath, ctx.assetRoot));
+                        gc.asset = ctx.gltf->LoadModel(ProjectAssetPath(gltfPath));
                     }
                 }
 
@@ -671,7 +625,7 @@ bool SceneSerializer::DeserializeFromString(
                     auto& asc = outWorld.AddComponent<AudioSourceComponent>(e);
                     const std::string clipPath = aj.value("clipPath", std::string());
                     if (ctx.audio && !clipPath.empty()) {
-                        asc.clip = ctx.audio->LoadClip(ResolveSceneAssetPath(clipPath, ctx.assetRoot));
+                        asc.clip = ctx.audio->LoadClip(ProjectAssetPath(clipPath));
                     }
                     asc.spatial = aj.value("spatial", asc.spatial);
                     asc.loop = aj.value("loop", asc.loop);
@@ -705,8 +659,7 @@ bool SceneSerializer::DeserializeFromString(
         }
         if (ctx.env && ctx.filamentScene) {
             if (!meta.iblDirectory.empty()) {
-                const std::string iblDir = ResolveSceneAssetPath(meta.iblDirectory, ctx.assetRoot);
-                ctx.env->LoadKtxDirectory(iblDir, ctx.filamentScene);
+                ctx.env->LoadKtxDirectory(meta.iblDirectory, ctx.filamentScene);
             }
             ctx.env->SetIndirectIntensity(meta.indirectIntensity);
         }
@@ -732,16 +685,17 @@ bool SceneSerializer::LoadFromFile(
     SceneMetadata& outMetadata,
     const SceneAssetContext& ctx,
     std::string* outError) {
-    std::ifstream in(path, std::ios::binary);
-    if (!in.is_open()) {
+    VirtualFileSystem legacyVfs;
+    const auto& vfs = ctx.vfs ? *ctx.vfs : legacyVfs;
+    const std::string target = ctx.vfs ? path : MountLegacyScenePath(legacyVfs, path, true);
+    const auto scene = vfs.ReadAllText(target);
+    if (!scene) {
         if (outError) {
             *outError = "Failed to open scene file: " + path;
         }
         return false;
     }
-    std::ostringstream ss;
-    ss << in.rdbuf();
-    return DeserializeFromString(ss.str(), outWorld, outMetadata, ctx, outError);
+    return DeserializeFromString(*scene, outWorld, outMetadata, ctx, outError);
 }
 
 } // namespace tungsten

@@ -5,6 +5,7 @@ add_library(tungsten-core STATIC
     core/HotReloader.cpp
     core/Log.cpp
     core/Time.cpp
+    core/Vfs.cpp
     ecs/SceneSerializer.cpp
     ecs/TransformSystem.cpp
     ecs/World.cpp

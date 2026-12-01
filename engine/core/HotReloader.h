@@ -1,7 +1,6 @@
 #pragma once
 
 #include <cstdint>
-#include <filesystem>
 #include <functional>
 #include <string>
 #include <vector>
@@ -11,6 +10,7 @@ namespace tungsten {
 class AudioEngine;
 class GltfLoader;
 class MaterialManager;
+class VirtualFileSystem;
 
 enum class HotReloadAssetType {
     Unknown = 0,
@@ -33,7 +33,7 @@ public:
 
     AssetHotReloader() = default;
 
-    void BindSubsystems(MaterialManager* materials, GltfLoader* gltf, AudioEngine* audio);
+    void BindSubsystems(MaterialManager* materials, GltfLoader* gltf, AudioEngine* audio, VirtualFileSystem* vfs);
 
     void WatchDirectory(const std::string& directory, bool recursive = true);
     void WatchFile(const std::string& path, HotReloadAssetType type = HotReloadAssetType::Unknown);
@@ -68,15 +68,16 @@ private:
     struct WatchedFile {
         std::string path;
         HotReloadAssetType type = HotReloadAssetType::Unknown;
-        std::filesystem::file_time_type lastWriteTime{};
-        uintmax_t fileSize = 0;
+        int64_t lastWriteTime{};
+        uint64_t fileSize = 0;
         bool hasStat = false;
     };
 
     void ScanDirectory(const WatchedDirectory& dir);
-    bool TryStatFile(const std::string& path, std::filesystem::file_time_type& outTime, uintmax_t& outSize) const;
+    bool TryStatFile(const std::string& path, int64_t& outTime, uint64_t& outSize) const;
     void RecordEvent(const std::string& path, HotReloadAssetType type, bool success, const std::string& message);
 
+    VirtualFileSystem* m_vfs = nullptr;
     MaterialManager* m_materials = nullptr;
     GltfLoader* m_gltf = nullptr;
     AudioEngine* m_audio = nullptr;

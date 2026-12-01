@@ -1,6 +1,7 @@
 #include "engine/render/ImGuiLayer.h"
 
 #include "engine/core/Log.h"
+#include "engine/core/Vfs.h"
 
 #include <SDL3/SDL_events.h>
 #include <SDL3/SDL_keycode.h>
@@ -127,7 +128,9 @@ bool ImGuiLayer::Initialize(
     uint32_t width,
     uint32_t height,
     float scaleX,
-    float scaleY) {
+    float scaleY,
+    VirtualFileSystem* vfs,
+    std::string settingsPath) {
     if (!engine) {
         return false;
     }
@@ -158,14 +161,40 @@ bool ImGuiLayer::Initialize(
     m_helper = std::make_unique<filagui::ImGuiHelper>(m_engine, m_overlayView, utils::Path());
     m_helper->setDisplaySize(static_cast<int>(m_width), static_cast<int>(m_height), m_scaleX, m_scaleY);
     m_helper->applyDarkPastelStyle();
+    ImGui::GetIO().IniFilename = nullptr;
+    m_vfs = vfs;
+    m_settingsPath = std::move(settingsPath);
+    if (m_vfs && !m_settingsPath.empty()) {
+        if (const auto settings = m_vfs->ReadAllText(m_settingsPath); settings && !settings->empty()) {
+            ImGui::LoadIniSettingsFromMemory(settings->data(), settings->size());
+        }
+    }
 
     TUNGSTEN_LOG_INFO("ImGuiLayer", "Initialized Dear ImGui overlay ({}x{}, scale {:.2f}x{:.2f})",
                       m_width, m_height, m_scaleX, m_scaleY);
     return true;
 }
 
+void ImGuiLayer::SaveSettings() {
+    ImGui::GetIO().WantSaveIniSettings = false;
+    if (m_vfs && !m_settingsPath.empty()) {
+        const auto parent = VirtualPathParent(m_settingsPath);
+        size_t size = 0;
+        const char* text = ImGui::SaveIniSettingsToMemory(&size);
+        if (size && (!parent || !m_vfs->CreateDirectories(*parent) ||
+                     !m_vfs->WriteAllText(m_settingsPath, std::string_view(text, size)))) {
+            TUNGSTEN_LOG_WARN("ImGuiLayer", "Failed to save settings to '{}'", m_settingsPath);
+        }
+    }
+}
+
 void ImGuiLayer::Shutdown() {
+    if (m_helper && ImGui::GetIO().WantSaveIniSettings) {
+        SaveSettings();
+    }
     m_helper.reset();
+    m_vfs = nullptr;
+    m_settingsPath.clear();
     if (m_engine && m_overlayView) {
         m_engine->destroy(m_overlayView);
         m_overlayView = nullptr;
@@ -249,6 +278,9 @@ void ImGuiLayer::Render(float deltaSeconds, const std::function<void()>& drawCal
             drawCallback();
         }
     });
+    if (ImGui::GetIO().WantSaveIniSettings) {
+        SaveSettings();
+    }
 }
 
 bool ImGuiLayer::WantCaptureMouse() const {
